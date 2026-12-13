@@ -10,6 +10,7 @@ use crate::mcp_install::{McpInstallAction, McpInstallScope, run_mcp_install};
 pub enum InstallAction {
     Install,
     Uninstall,
+    Verify,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,47 @@ fn remove_skill_bundle(dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Verifies that every file in `SKILL_BUNDLE` exists under `dest` with exact embedded contents.
+pub fn verify_skill_bundle(dest: &Path) -> Result<(), Vec<String>> {
+    let mut diffs = Vec::new();
+    for (rel, expected) in SKILL_BUNDLE {
+        let target = dest.join(rel);
+        match fs::read_to_string(&target) {
+            Ok(actual) if actual == *expected => {}
+            Ok(_) => diffs.push(format!("modified: {rel}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                diffs.push(format!("missing: {rel}"));
+            }
+            Err(e) => diffs.push(format!("unreadable: {rel} ({e})")),
+        }
+    }
+    if diffs.is_empty() {
+        Ok(())
+    } else {
+        Err(diffs)
+    }
+}
+
+fn report_verify(label: &str, dest: &Path) -> bool {
+    match verify_skill_bundle(dest) {
+        Ok(()) => {
+            println!("Verified ({label}) -> {}", dest.display());
+            true
+        }
+        Err(diffs) => {
+            eprintln!(
+                "Verification failed ({label}) -> {} ({} issue(s)):",
+                dest.display(),
+                diffs.len()
+            );
+            for d in &diffs {
+                eprintln!("  - {d}");
+            }
+            false
+        }
+    }
+}
+
 pub fn run_cli(args: &[String]) -> i32 {
     let mut apply = ApplyMode::Apply;
     let mut action = InstallAction::Install;
@@ -86,7 +128,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         let arg = &args[idx];
         if arg == "--help" || arg == "-h" {
             println!(
-                "Usage: ohmyrust install [--project [dir]] [--target <name>] [--all] [--mcp] [--mcp-only] [--dry-run] [--uninstall]\n\n\
+                "Usage: ohmyrust install [--project [dir]] [--target <name>] [--all] [--mcp] [--mcp-only] [--dry-run] [--uninstall] [--verify]\n\n\
                  Skill targets: claude, codex, gemini, cursor, opencode, agents, copilot (with --project)\n\
                  MCP targets:   claude, codex, gemini, antigravity, cursor, opencode, copilot (with --project)\n\
                  Default: installs embedded skill bundle to existing agent skill directories (or ~/.agents/skills/ohmyrust)."
@@ -101,6 +143,8 @@ pub fn run_cli(args: &[String]) -> i32 {
             apply = ApplyMode::DryRun;
         } else if arg == "--uninstall" {
             action = InstallAction::Uninstall;
+        } else if arg == "--verify" {
+            action = InstallAction::Verify;
         } else if arg == "--all" {
             scope = InstallScope::All;
         } else if arg == "--project" {
@@ -159,6 +203,11 @@ pub fn run_cli(args: &[String]) -> i32 {
             }
         };
 
+        if action == InstallAction::Verify {
+            let label = target_name.as_deref().unwrap_or("agents");
+            return if report_verify(label, &dest) { 0 } else { 1 };
+        }
+
         if action == InstallAction::Uninstall {
             if apply == ApplyMode::Apply
                 && let Err(e) = remove_skill_bundle(&dest)
@@ -200,6 +249,9 @@ pub fn run_cli(args: &[String]) -> i32 {
             eprintln!("Unknown target: {name}. Valid: {}", valid.join(", "));
             return 1;
         };
+        if action == InstallAction::Verify {
+            return if report_verify(name, dest) { 0 } else { 1 };
+        }
         if action == InstallAction::Uninstall {
             if apply == ApplyMode::Apply
                 && let Err(e) = remove_skill_bundle(dest)
@@ -225,6 +277,24 @@ pub fn run_cli(args: &[String]) -> i32 {
             return run_mcp_install(None, Some(name), mcp_scope, mcp_action, apply);
         }
         return 0;
+    }
+
+    if action == InstallAction::Verify {
+        let mut checked = 0_usize;
+        let mut all_ok = true;
+        for (name, dest) in &targets {
+            if scope == InstallScope::All || dest.exists() {
+                checked += 1;
+                if !report_verify(name, dest) {
+                    all_ok = false;
+                }
+            }
+        }
+        if checked == 0 {
+            eprintln!("No installed ohmyrust skill directories found to verify.");
+            return 1;
+        }
+        return if all_ok { 0 } else { 1 };
     }
 
     let mut count = 0_usize;
@@ -271,4 +341,40 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
 
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{verify_skill_bundle, write_skill_bundle};
+    use crate::assets::SKILL_BUNDLE;
+
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        std::env::temp_dir().join(format!("ohmyrust-install-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn verify_skill_bundle_passes_on_fresh_install_and_detects_drift() {
+        let dir = unique_temp_dir("verify");
+        let dest = dir.join("ohmyrust");
+        write_skill_bundle(&dest).expect("write skill bundle");
+
+        assert_eq!(verify_skill_bundle(&dest), Ok(()));
+
+        let (first_rel, _) = SKILL_BUNDLE[0];
+        fs::write(dest.join(first_rel), "drifted content").expect("mutate skill file");
+        let err = verify_skill_bundle(&dest).expect_err("expected drift detection");
+        assert!(err.iter().any(|m| m.starts_with("modified:")));
+
+        fs::remove_file(dest.join(first_rel)).expect("remove skill file");
+        let err = verify_skill_bundle(&dest).expect_err("expected missing file detection");
+        assert!(err.iter().any(|m| m.starts_with("missing:")));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
