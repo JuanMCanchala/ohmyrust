@@ -395,10 +395,63 @@ pub fn run_prescribe(opts: &PrescriptionOptions) -> Result<(JsonValue, String), 
     Ok((report.envelope(cases), lines.join("\n")))
 }
 
+/// Formats a `run_prescribe` JSON envelope as a GitHub-flavored Markdown code-review checklist.
+pub fn format_prescribe_markdown(envelope: &JsonValue) -> String {
+    let mut lines = vec!["### ohmyrust Prescription Checklist".to_owned(), String::new()];
+    let cases = envelope
+        .as_object()
+        .and_then(|o| o.get("cases"))
+        .and_then(JsonValue::as_array);
+    let Some(cases) = cases else {
+        lines.push("_No cases to prescribe._".to_owned());
+        return lines.join("\n");
+    };
+    if cases.is_empty() {
+        lines.push("_No cases to prescribe._".to_owned());
+        return lines.join("\n");
+    }
+
+    for case in cases {
+        let Some(cobj) = case.as_object() else {
+            continue;
+        };
+        let id = cobj.get("id").and_then(JsonValue::as_str).unwrap_or("-");
+        let rule = cobj.get("rule").and_then(JsonValue::as_str).unwrap_or("-");
+        let severity = cobj
+            .get("severity")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("warn");
+        let presc = cobj
+            .get("prescriptions")
+            .and_then(JsonValue::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(JsonValue::as_object);
+        let mode = presc
+            .and_then(|p| p.get("mode"))
+            .and_then(JsonValue::as_str)
+            .unwrap_or("triage");
+        let summary = presc
+            .and_then(|p| p.get("summary"))
+            .and_then(JsonValue::as_str)
+            .unwrap_or("Review case evidence");
+        let criterion = presc
+            .and_then(|p| p.get("verification_criterion"))
+            .and_then(JsonValue::as_str)
+            .unwrap_or("review evidence and scope");
+
+        lines.push(format!(
+            "- [ ] **`{id}`** (`{rule}`, `{severity}`, `{mode}`): {summary}"
+        ));
+        lines.push(format!("  - Verify: {criterion}"));
+    }
+
+    lines.join("\n")
+}
+
 pub fn run_cli(args: &[String]) -> i32 {
     case_command_output(
         args,
-        "Usage: ohmyrust prescribe [--cwd DIR] [--case CASE_ID] [--severity error|warn] [--scope production|test|bench|example|build-script] [--diagnoses FILE.json] [--json]",
+        "Usage: ohmyrust prescribe [--cwd DIR] [--case CASE_ID] [--severity error|warn] [--scope production|test|bench|example|build-script] [--diagnoses FILE.json] [--format human|json|markdown] [--json]",
         |args| {
             let mut opts = PrescriptionOptions {
                 cwd: PathBuf::from("."),
@@ -407,6 +460,8 @@ pub fn run_cli(args: &[String]) -> i32 {
                 severity: None,
                 scope: None,
             };
+            let mut markdown = false;
+            let mut format_json = false;
             let mut cur = ArgCursor::new(args);
             while let Some(arg) = cur.next_arg() {
                 if let Some(v) = required_value(&mut cur, arg, "--cwd")? {
@@ -419,12 +474,30 @@ pub fn run_cli(args: &[String]) -> i32 {
                     opts.scope = Some(v.to_owned());
                 } else if let Some(v) = required_value(&mut cur, arg, "--diagnoses")? {
                     opts.diagnoses = Some(v.into());
+                } else if let Some(v) = required_value(&mut cur, arg, "--format")? {
+                    match v {
+                        "human" => { markdown = false; format_json = false; }
+                        "markdown" => { markdown = true; format_json = false; }
+                        "json" => { format_json = true; markdown = false; }
+                        other => {
+                            return Err(format!(
+                                "Unknown --format '{other}'; expected human, json, or markdown"
+                            ));
+                        }
+                    }
                 } else if arg != "--json" {
                     return Err(format!("Unknown prescribe option: {arg}"));
                 }
             }
             let (json, human) = run_prescribe(&opts)?;
-            Ok((json, human, 0))
+            let text = if format_json {
+                json.to_pretty_string()
+            } else if markdown {
+                format_prescribe_markdown(&json)
+            } else {
+                human
+            };
+            Ok((json, text, 0))
         },
     )
 }
@@ -451,5 +524,38 @@ mod tests {
         candidate.effort -= 2;
         candidate.reversible = false;
         assert!(rank(&candidate, 0.5) < baseline);
+    }
+
+    #[test]
+    fn format_prescribe_markdown_renders_review_checklist() {
+        let envelope = JsonValue::from_pairs(vec![(
+            "cases",
+            JsonValue::Array(vec![JsonValue::from_pairs(vec![
+                ("id", JsonValue::String("CASE-001".to_owned())),
+                ("rule", JsonValue::String("UNBOUNDED_CHANNEL".to_owned())),
+                ("severity", JsonValue::String("error".to_owned())),
+                (
+                    "prescriptions",
+                    JsonValue::Array(vec![JsonValue::from_pairs(vec![
+                        ("mode", JsonValue::String("guided".to_owned())),
+                        (
+                            "summary",
+                            JsonValue::String("Replace unbounded channel with bounded".to_owned()),
+                        ),
+                        (
+                            "verification_criterion",
+                            JsonValue::String("cargo test passes".to_owned()),
+                        ),
+                    ])]),
+                ),
+            ])]),
+        )]);
+        let md = format_prescribe_markdown(&envelope);
+        assert!(md.contains("### ohmyrust Prescription Checklist"));
+        assert!(md.contains("- [ ] **`CASE-001`** (`UNBOUNDED_CHANNEL`, `error`, `guided`): Replace unbounded channel with bounded"));
+        assert!(md.contains("  - Verify: cargo test passes"));
+
+        let empty = JsonValue::from_pairs(vec![("cases", JsonValue::Array(Vec::new()))]);
+        assert!(format_prescribe_markdown(&empty).contains("_No cases to prescribe._"));
     }
 }
