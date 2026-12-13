@@ -53,7 +53,7 @@ pub fn help_text() -> &'static str {
        port [--cwd <dir>] [--json]                           Analyze non-Rust repo and recommend porting strategy\n  \
        clean [--cwd <dir>] [--apply] [--min-mb N]            Measure and compact ./target via cargo-gc/steward/fallback\n  \
        gate [--cwd <dir>] [--strict] [--fail-fast] [--skip s1,s2] [--verify-unsafe] [--receipt] Run verification gate + receipt\n  \
-       inspect [<receipt.json> | --diff <base.json> <head.json>] [--json] Inspect or diff verification receipts\n  \
+       inspect [<receipt.json> | --diff <base.json> <head.json>] [--format human|json|markdown] [--json] Inspect or diff verification receipts\n  \
        mcp [install [--project [dir]] [--target <name>] [--all]]  Run stdio MCP server or install MCP configs\n\n\
      Options:\n  \
        -h, --help       Show this help message\n  \
