@@ -430,6 +430,11 @@ pub fn plan_init(opts: &InitOptions) -> InitReport {
 }
 
 impl InitReport {
+    /// Returns true if any planned init action would create, append, or modify a file.
+    pub fn has_drift(&self) -> bool {
+        self.actions.iter().any(|a| a.action_type != "skip")
+    }
+
     pub fn to_json(&self) -> JsonValue {
         if let Some(err) = &self.error {
             return JsonValue::from_pairs(vec![
@@ -474,6 +479,7 @@ impl InitReport {
 pub fn run_cli(args: &[String]) -> i32 {
     let mut cwd = resolve_cwd(None);
     let mut apply = ApplyMode::DryRun;
+    let mut check_mode = false;
     let mut overwrite = OverwriteMode::Preserve;
     let mut mode = OutputMode::Human;
     let mut linker: Option<String> = None;
@@ -482,9 +488,17 @@ pub fn run_cli(args: &[String]) -> i32 {
 
     let mut cur = ArgCursor::new(args);
     while let Some(arg) = cur.next_arg() {
-        if arg == "--apply" {
+        if arg == "-h" || arg == "--help" {
+            println!(
+                "Usage: ohmyrust init [--cwd <dir>] [--apply | --dry-run | --check] [--force] [--linker mold|lld] [--ci github] [--hooks] [--json]"
+            );
+            return 0;
+        } else if arg == "--apply" {
             apply = ApplyMode::Apply;
         } else if arg == "--dry-run" {
+            apply = ApplyMode::DryRun;
+        } else if arg == "--check" {
+            check_mode = true;
             apply = ApplyMode::DryRun;
         } else if arg == "--force" {
             overwrite = OverwriteMode::Force;
@@ -501,7 +515,11 @@ pub fn run_cli(args: &[String]) -> i32 {
         }
     }
 
-    let report = plan_init(&InitOptions {
+    if check_mode {
+        apply = ApplyMode::DryRun;
+    }
+
+    let mut report = plan_init(&InitOptions {
         cwd,
         apply,
         overwrite,
@@ -510,17 +528,29 @@ pub fn run_cli(args: &[String]) -> i32 {
         hooks,
     });
 
+    if check_mode && report.exit_code == 0 && report.has_drift() {
+        report.status = "drift".to_owned();
+        report.exit_code = 2;
+    }
+
     match mode {
         OutputMode::Json => println!("{}", report.to_json().to_pretty_string()),
         OutputMode::Human => {
             if let Some(err) = &report.error {
                 eprintln!("Error: {err}");
             } else {
-                println!(
-                    "ohmyrust init ({}) — {}",
-                    if report.applied { "APPLIED" } else { "DRY-RUN" },
-                    report.cwd.display()
-                );
+                let label = if check_mode {
+                    if report.exit_code == 2 {
+                        "CHECK-DRIFT"
+                    } else {
+                        "CHECK-OK"
+                    }
+                } else if report.applied {
+                    "APPLIED"
+                } else {
+                    "DRY-RUN"
+                };
+                println!("ohmyrust init ({label}) — {}", report.cwd.display());
                 for a in &report.actions {
                     let suffix = a
                         .reason
@@ -539,4 +569,42 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
 
     report.exit_code
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::run_cli;
+
+    fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        std::env::temp_dir().join(format!("ohmyrust-init-{tag}-{nanos}"))
+    }
+
+    #[test]
+    fn init_check_exits_two_on_drift_and_zero_when_clean() {
+        let dir = unique_temp_dir("check");
+        fs::create_dir_all(&dir).expect("create temp project dir");
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("write Cargo.toml");
+
+        let cwd = dir.to_string_lossy().into_owned();
+        let drift_code = run_cli(&["--cwd".to_owned(), cwd.clone(), "--check".to_owned()]);
+        assert_eq!(drift_code, 2);
+
+        let apply_code = run_cli(&["--cwd".to_owned(), cwd.clone(), "--apply".to_owned()]);
+        assert_eq!(apply_code, 0);
+
+        let clean_code = run_cli(&["--cwd".to_owned(), cwd, "--check".to_owned()]);
+        assert_eq!(clean_code, 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
