@@ -224,14 +224,14 @@ pub(crate) fn audit_cargo_tomls(cwd: &Path, exclude: &[String]) -> Vec<Finding> 
                               has_pin: &mut bool,
                               line: usize| {
             if *has_git && !*has_pin {
-                findings.push(Finding {
-                    rule: "UNPINNED_GIT_DEP".to_owned(),
-                    severity: Severity::Warn,
-                    file: rel.clone(),
+                findings.push(Finding::new(
+                    "UNPINNED_GIT_DEP",
+                    Severity::Warn,
+                    &rel,
                     line,
-                    scope: classify_path(&rel),
-                    message: "Git dependency without rev= or tag= (e.g. anomalyco/rune should pin a dev rev).".to_owned(),
-                });
+                    "Git dependency without rev= or tag= (e.g. anomalyco/rune should pin a dev rev).",
+                    classify_path(&rel),
+                ));
             }
             *has_git = false;
             *has_pin = false;
@@ -257,14 +257,14 @@ pub(crate) fn audit_cargo_tomls(cwd: &Path, exclude: &[String]) -> Vec<Finding> 
                 subtable_start_line = idx + 1;
                 subtable_openssl_reported = false;
                 if matches!(subtable_crate.as_deref(), Some("openssl" | "openssl-sys")) {
-                    findings.push(Finding {
-                        rule: "OPENSSL_SYS_DEP".to_owned(),
-                        severity: Severity::Warn,
-                        file: rel.clone(),
-                        line: subtable_start_line,
-                        scope: classify_path(&rel),
-                        message: "Prefer pure-Rust rustls over openssl/openssl-sys to avoid C toolchain & ABI issues.".to_owned(),
-                    });
+                    findings.push(Finding::new(
+                        "OPENSSL_SYS_DEP",
+                        Severity::Warn,
+                        &rel,
+                        subtable_start_line,
+                        "Prefer pure-Rust rustls over openssl/openssl-sys to avoid C toolchain & ABI issues.",
+                        classify_path(&rel),
+                    ));
                     subtable_openssl_reported = true;
                 }
                 idx += 1;
