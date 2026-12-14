@@ -47,7 +47,7 @@ pub fn help_text() -> &'static str {
        prescribe [--cwd DIR] [--case ID] [--severity error|warn] [--scope production|test|bench|example|build-script] [--diagnoses FILE.json] [--format human|json|markdown] [--json] Rank case-specific prescriptions\n  \
        improve --case ID [--plan|--apply|--verify] [--cwd DIR] [--gate] [--json] Plan or verify case improvements\n  \
        waive <RULE_ID> --reason \"...\" [--file <path>]        Record a justified rule waiver in .ohmyrust/project.json\n  \
-       fix [--cwd <dir>] [--apply] [--resolve-wrapper kache] [--pin-git]  Auto-fix configs, fmt, clippy, wrapper, git\n  \
+       fix [--cwd <dir>] [--apply] [--resolve-wrapper kache] [--pin-git] [--fix-overflow-checks]  Auto-fix configs, fmt, clippy, wrapper, git\n  \
        deps [--cwd <dir>] [--json]                           Inspect Cargo.lock for duplicates and advisories\n  \
        timings [--cwd <dir>] [--run] [--json]                Analyze cargo build --timings slowest crates\n  \
        port [--cwd <dir>] [--json]                           Analyze non-Rust repo and recommend porting strategy\n  \
