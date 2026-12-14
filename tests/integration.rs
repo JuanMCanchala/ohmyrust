@@ -1340,6 +1340,60 @@ fn timings_aggregates_duplicate_crate_units_and_mcp_exposes_new_tools() {
     ] {
         assert!(list_resp.contains(tool), "missing MCP tool {tool}");
     }
+    assert!(list_resp.contains("threshold_secs"));
+}
+
+#[test]
+fn timings_cli_applies_top_and_threshold_and_rejects_invalid_values() {
+    let tmp = TempGuard(temp_dir("timings-filters"));
+    fs::write(
+        tmp.0.join("Cargo.toml"),
+        "[package]\nname = \"timings-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    let timings_dir = tmp.0.join("target/cargo-timings");
+    fs::create_dir_all(&timings_dir).expect("mkdir cargo-timings");
+    fs::write(
+        timings_dir.join("cargo-timing.html"),
+        r#"<script>const UNIT_DATA = [{"name": "slow", "duration": 3.0}, {"name": "mid", "duration": 2.0}, {"name": "fast", "duration": 0.5}];</script>"#,
+    )
+    .expect("write timing html");
+
+    let bin = ohmyrust_bin();
+    let out = Command::new(&bin)
+        .args([
+            "timings",
+            "--cwd",
+            tmp.0.to_str().expect("utf8 temp path"),
+            "--top",
+            "1",
+            "--threshold-secs",
+            "1.5",
+            "--json",
+        ])
+        .output()
+        .expect("run timings with filters");
+    assert!(out.status.success(), "timings filters: {out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("\"slow\""), "expected slow crate: {text}");
+    assert!(!text.contains("\"mid\""), "top=1 should drop mid: {text}");
+    assert!(
+        !text.contains("\"fast\""),
+        "threshold should drop fast: {text}"
+    );
+
+    for args in [
+        vec!["timings", "--top", "0"],
+        vec!["timings", "--top", "abc"],
+        vec!["timings", "--threshold-secs=-1"],
+        vec!["timings", "--threshold-secs", "inf"],
+    ] {
+        let out = Command::new(&bin)
+            .args(&args)
+            .output()
+            .expect("run timings");
+        assert_eq!(out.status.code(), Some(2), "{args:?} should exit 2");
+    }
 }
 
 #[test]

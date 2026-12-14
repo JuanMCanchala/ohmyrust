@@ -14,6 +14,33 @@ pub enum TimingsAction {
     RunBuild,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimingsOptions {
+    pub top: usize,
+    pub threshold_secs: f64,
+}
+
+impl Default for TimingsOptions {
+    fn default() -> Self {
+        Self {
+            top: 15,
+            threshold_secs: 0.0,
+        }
+    }
+}
+
+impl TimingsOptions {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.top == 0 {
+            return Err("--top must be a positive integer".to_owned());
+        }
+        if !self.threshold_secs.is_finite() || self.threshold_secs < 0.0 {
+            return Err("--threshold-secs must be a non-negative finite number".to_owned());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CrateTiming {
     pub name: String,
@@ -55,6 +82,10 @@ fn find_latest_timing_html(cwd: &Path) -> Option<PathBuf> {
 
 /// Extract and aggregate crate timing entries from `cargo build --timings` HTML (`UNIT_DATA` JSON array).
 pub fn parse_timing_html(html: &str) -> Vec<CrateTiming> {
+    parse_timing_html_with_options(html, &TimingsOptions::default())
+}
+
+pub fn parse_timing_html_with_options(html: &str, options: &TimingsOptions) -> Vec<CrateTiming> {
     let Some(start) = html.find("UNIT_DATA") else {
         return Vec::new();
     };
@@ -106,12 +137,13 @@ pub fn parse_timing_html(html: &str) -> Vec<CrateTiming> {
         })
         .collect();
 
+    results.retain(|c| c.duration_secs >= options.threshold_secs);
     results.sort_by(|a, b| {
         b.duration_secs
             .partial_cmp(&a.duration_secs)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    results.truncate(15);
+    results.truncate(options.top);
     results
 }
 
@@ -175,6 +207,14 @@ fn extract_json_num_field(chunk: &str, key: &str) -> Option<f64> {
 }
 
 pub fn analyze_timings(cwd_opt: Option<&Path>, action: TimingsAction) -> TimingsReport {
+    analyze_timings_with_options(cwd_opt, action, &TimingsOptions::default())
+}
+
+pub fn analyze_timings_with_options(
+    cwd_opt: Option<&Path>,
+    action: TimingsAction,
+    options: &TimingsOptions,
+) -> TimingsReport {
     let cwd = resolve_cwd(cwd_opt);
     if !cwd.join("Cargo.toml").exists() {
         return TimingsReport {
@@ -236,7 +276,7 @@ pub fn analyze_timings(cwd_opt: Option<&Path>, action: TimingsAction) -> Timings
     };
 
     let html = fs::read_to_string(&report_path).unwrap_or_default();
-    let slowest_crates = parse_timing_html(&html);
+    let slowest_crates = parse_timing_html_with_options(&html, options);
     let duplicates = find_duplicate_crates(&cwd);
     let overlap_note = if !duplicates.is_empty() && !slowest_crates.is_empty() {
         let dup_names: Vec<&str> = duplicates.iter().map(|d| d.name.as_str()).collect();
@@ -306,12 +346,18 @@ impl TimingsReport {
     }
 }
 
-const USAGE: &str = "Usage: ohmyrust timings [--cwd <dir>] [--run] [--json]";
+const USAGE: &str =
+    "Usage: ohmyrust timings [--cwd <dir>] [--run] [--top <N>] [--threshold-secs <S>] [--json]";
 
 pub fn run_cli(args: &[String]) -> i32 {
     let mut cwd_arg: Option<PathBuf> = None;
-    let mut mode = OutputMode::Human;
+    let mut mode = if args.iter().any(|a| a == "--json") {
+        OutputMode::Json
+    } else {
+        OutputMode::Human
+    };
     let mut action = TimingsAction::InspectOnly;
+    let mut options = TimingsOptions::default();
     let mut cur = ArgCursor::new(args);
     while let Some(arg) = cur.next_arg() {
         if arg == "-h" || arg == "--help" {
@@ -330,11 +376,38 @@ pub fn run_cli(args: &[String]) -> i32 {
                 Ok(None) => {}
                 Err(err) => return cli_error(mode, &err),
             }
+            match required_value(&mut cur, arg, "--top") {
+                Ok(Some(val)) => match val.parse::<usize>() {
+                    Ok(top) if top >= 1 => {
+                        options.top = top;
+                        continue;
+                    }
+                    _ => return cli_error(mode, "--top must be a positive integer"),
+                },
+                Ok(None) => {}
+                Err(err) => return cli_error(mode, &err),
+            }
+            match required_value(&mut cur, arg, "--threshold-secs") {
+                Ok(Some(val)) => match val.parse::<f64>() {
+                    Ok(threshold) if threshold.is_finite() && threshold >= 0.0 => {
+                        options.threshold_secs = threshold;
+                        continue;
+                    }
+                    _ => {
+                        return cli_error(
+                            mode,
+                            "--threshold-secs must be a non-negative finite number",
+                        );
+                    }
+                },
+                Ok(None) => {}
+                Err(err) => return cli_error(mode, &err),
+            }
             return cli_error(mode, &format!("Unexpected argument '{arg}'"));
         }
     }
 
-    let report = analyze_timings(cwd_arg.as_deref(), action);
+    let report = analyze_timings_with_options(cwd_arg.as_deref(), action, &options);
     match mode {
         OutputMode::Json => println!("{}", report.to_json().to_pretty_string()),
         OutputMode::Human => {
@@ -374,5 +447,56 @@ mod tests {
             extract_json_num_field(r#""duration": 1.5e-2"#, "\"duration\""),
             Some(0.015)
         );
+    }
+
+    #[test]
+    fn parse_timing_html_applies_top_and_threshold_filters() {
+        let html = r#"<script>const UNIT_DATA = [{"name": "a", "duration": 3.0}, {"name": "b", "duration": 2.0}, {"name": "c", "duration": 1.0}, {"name": "d", "duration": 0.5}];</script>"#;
+        let parsed = parse_timing_html_with_options(
+            html,
+            &TimingsOptions {
+                top: 2,
+                threshold_secs: 1.0,
+            },
+        );
+        assert_eq!(
+            parsed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+
+        let parsed = parse_timing_html_with_options(
+            html,
+            &TimingsOptions {
+                top: 15,
+                threshold_secs: 2.0,
+            },
+        );
+        assert_eq!(
+            parsed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+    }
+
+    #[test]
+    fn timings_options_reject_invalid_values() {
+        assert!(
+            TimingsOptions {
+                top: 0,
+                threshold_secs: 0.0,
+            }
+            .validate()
+            .is_err()
+        );
+        for threshold_secs in [-1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                TimingsOptions {
+                    top: 1,
+                    threshold_secs,
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        assert!(TimingsOptions::default().validate().is_ok());
     }
 }

@@ -49,7 +49,7 @@ pub fn help_text() -> &'static str {
        waive <RULE_ID> --reason \"...\" [--file <path>]        Record a justified rule waiver in .ohmyrust/project.json\n  \
        fix [--cwd <dir>] [--apply] [--resolve-wrapper kache] [--pin-git]  Auto-fix configs, fmt, clippy, wrapper, git\n  \
        deps [--cwd <dir>] [--json]                           Inspect Cargo.lock for duplicates and advisories\n  \
-       timings [--cwd <dir>] [--run] [--json]                Analyze cargo build --timings slowest crates\n  \
+       timings [--cwd <dir>] [--run] [--top <N>] [--threshold-secs <S>] [--json]  Analyze cargo build --timings slowest crates\n  \
        port [--cwd <dir>] [--json]                           Analyze non-Rust repo and recommend porting strategy\n  \
        clean [--cwd <dir>] [--apply] [--min-mb N]            Measure and compact ./target via cargo-gc/steward/fallback\n  \
        gate [--cwd <dir>] [--strict] [--fail-fast] [--skip s1,s2] [--verify-unsafe] [--receipt] Run verification gate + receipt\n  \
