@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::VERSION;
 use crate::audit::{AuditOptions, run_audit};
@@ -9,6 +9,7 @@ use crate::cli::{ApplyMode, OverwriteMode, StrictMode};
 use crate::deps::{DepsOptions, analyze_deps_with_options};
 use crate::doctor::run_doctor;
 use crate::fix::{FixOptions, PinGitMode, run_fix_with_options};
+use crate::fs_util::resolve_cwd;
 use crate::gate::{GateOptions, run_gate};
 use crate::improve::{ImproveMode, ImproveOptions, run_improve};
 use crate::init::{HooksMode, InitOptions, plan_init};
@@ -388,34 +389,34 @@ fn resources_list() -> JsonValue {
                     "uri",
                     JsonValue::String("ohmyrust://project.json".to_owned()),
                 ),
-                ("name", JsonValue::String(".ohmyrust/project.json".to_owned())),
+                (
+                    "name",
+                    JsonValue::String(".ohmyrust/project.json".to_owned()),
+                ),
                 (
                     "description",
                     JsonValue::String(
                         "Project waivers, rules, and metadata (.ohmyrust/project.json)".to_owned(),
                     ),
                 ),
-                (
-                    "mimeType",
-                    JsonValue::String("application/json".to_owned()),
-                ),
+                ("mimeType", JsonValue::String("application/json".to_owned())),
             ]),
             JsonValue::from_pairs(vec![
                 (
                     "uri",
                     JsonValue::String("ohmyrust://receipt.json".to_owned()),
                 ),
-                ("name", JsonValue::String(".ohmyrust/receipt.json".to_owned())),
+                (
+                    "name",
+                    JsonValue::String(".ohmyrust/receipt.json".to_owned()),
+                ),
                 (
                     "description",
                     JsonValue::String(
                         "Latest verification gate receipt (.ohmyrust/receipt.json)".to_owned(),
                     ),
                 ),
-                (
-                    "mimeType",
-                    JsonValue::String("application/json".to_owned()),
-                ),
+                ("mimeType", JsonValue::String("application/json".to_owned())),
             ]),
         ]),
     )])
@@ -434,10 +435,7 @@ pub(crate) fn read_resource(uri: &str, cwd: &Path) -> Result<JsonValue, String> 
         "contents",
         JsonValue::Array(vec![JsonValue::from_pairs(vec![
             ("uri", JsonValue::String(uri.to_owned())),
-            (
-                "mimeType",
-                JsonValue::String("application/json".to_owned()),
-            ),
+            ("mimeType", JsonValue::String("application/json".to_owned())),
             ("text", JsonValue::String(text)),
         ])]),
     )]))
@@ -620,10 +618,9 @@ mod resource_tests {
 
     #[test]
     fn mcp_initialize_and_resources_list_advertise_project_and_receipt() {
-        let init_raw = handle_mcp_request(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
-        )
-        .expect("initialize returns response");
+        let init_raw =
+            handle_mcp_request(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
+                .expect("initialize returns response");
         let init = parse_json(&init_raw).expect("valid JSON");
         assert!(
             init.as_object()
@@ -634,10 +631,8 @@ mod resource_tests {
                 .is_some_and(|c| c.contains_key("resources"))
         );
 
-        let list_raw = handle_mcp_request(
-            r#"{"jsonrpc":"2.0","id":2,"method":"resources/list"}"#,
-        )
-        .expect("resources/list returns response");
+        let list_raw = handle_mcp_request(r#"{"jsonrpc":"2.0","id":2,"method":"resources/list"}"#)
+            .expect("resources/list returns response");
         assert!(list_raw.contains("ohmyrust://project.json"));
         assert!(list_raw.contains("ohmyrust://receipt.json"));
     }
@@ -651,7 +646,8 @@ mod resource_tests {
         let meta_dir = dir.join(".ohmyrust");
         fs::create_dir_all(&meta_dir).expect("create .ohmyrust dir");
         fs::write(meta_dir.join("project.json"), r#"{"waivers":[]}"#).expect("write project.json");
-        fs::write(meta_dir.join("receipt.json"), r#"{"tainted":false}"#).expect("write receipt.json");
+        fs::write(meta_dir.join("receipt.json"), r#"{"tainted":false}"#)
+            .expect("write receipt.json");
 
         let proj = read_resource("ohmyrust://project.json", &dir).expect("read project resource");
         assert!(proj.to_compact_string().contains("waivers"));
