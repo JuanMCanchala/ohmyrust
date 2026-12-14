@@ -8,7 +8,7 @@ use crate::clean::{CleanOptions, run_clean_with_options};
 use crate::cli::{ApplyMode, OverwriteMode, StrictMode};
 use crate::deps::{DepsOptions, analyze_deps_with_options};
 use crate::doctor::run_doctor;
-use crate::fix::{FixOptions, PinGitMode, run_fix_with_options};
+use crate::fix::{FixOptions, OverflowChecksMode, PinGitMode, run_fix_with_options};
 use crate::fs_util::resolve_cwd;
 use crate::gate::{GateOptions, run_gate};
 use crate::improve::{ImproveMode, ImproveOptions, run_improve};
@@ -234,6 +234,7 @@ fn execute_tool(name: &str, args: &BTreeMap<String, JsonValue>) -> Result<JsonVa
                 apply,
                 resolve_wrapper: arg_str(args, "resolve_wrapper"),
                 pin_git,
+                fix_overflow_checks: OverflowChecksMode::Skip,
             })
             .to_json()
         }

@@ -9,7 +9,7 @@ use ohmyrust::clean::run_clean;
 use ohmyrust::cli::{ApplyMode, OverwriteMode, StrictMode};
 use ohmyrust::deps::analyze_deps;
 use ohmyrust::doctor::run_doctor;
-use ohmyrust::fix::{FixOptions, PinGitMode, run_fix, run_fix_with_options};
+use ohmyrust::fix::{FixOptions, OverflowChecksMode, PinGitMode, run_fix, run_fix_with_options};
 use ohmyrust::gate::{GateOptions, run_gate};
 use ohmyrust::init::{HooksMode, InitOptions, default_target_triple, plan_init};
 use ohmyrust::mcp::handle_mcp_request;
@@ -83,6 +83,7 @@ git = "https://example.invalid/not-a-dependency"
         apply: ApplyMode::DryRun,
         pin_git: PinGitMode::Pin,
         resolve_wrapper: None,
+        fix_overflow_checks: OverflowChecksMode::Skip,
     });
     let pin = report
         .steps
@@ -786,6 +787,7 @@ fn deps_timings_mcp_sarif_hooks_and_resolve_wrapper_work() {
         apply: ApplyMode::Apply,
         resolve_wrapper: Some("kache".to_owned()),
         pin_git: PinGitMode::Skip,
+        fix_overflow_checks: OverflowChecksMode::Skip,
     });
     assert_eq!(
         fix_wrap.exit_code, 0,
