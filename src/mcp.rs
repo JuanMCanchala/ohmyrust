@@ -20,7 +20,7 @@ use crate::mcp_schema::tools_list;
 use crate::port::analyze_port;
 use crate::prescribe::{PrescriptionOptions, run_prescribe};
 use crate::scaffold::{ScaffoldOptions, scaffold_project};
-use crate::timings::{TimingsAction, analyze_timings};
+use crate::timings::{TimingsAction, TimingsOptions, analyze_timings_with_options};
 use crate::waive::add_waiver;
 
 fn json_rpc_result(id: JsonValue, result: JsonValue) -> JsonValue {
@@ -284,7 +284,25 @@ fn execute_tool(name: &str, args: &BTreeMap<String, JsonValue>) -> Result<JsonVa
             } else {
                 TimingsAction::InspectOnly
             };
-            analyze_timings(cwd_opt.as_deref(), action).to_json()
+            let mut options = TimingsOptions::default();
+            match args.get("top") {
+                Some(JsonValue::Integer(v)) => {
+                    options.top = usize::try_from(*v)
+                        .map_err(|_| "top must be a positive integer".to_owned())?;
+                }
+                Some(_) => return Err("top must be a positive integer".to_owned()),
+                None => {}
+            }
+            if args.contains_key("threshold_secs") {
+                options.threshold_secs = arg_f64(args, "threshold_secs").ok_or_else(|| {
+                    "threshold_secs must be a non-negative finite number".to_owned()
+                })?;
+            }
+            options.validate().map_err(|err| {
+                err.replace("--top", "top")
+                    .replace("--threshold-secs", "threshold_secs")
+            })?;
+            analyze_timings_with_options(cwd_opt.as_deref(), action, &options).to_json()
         }
         "ohmyrust_port" => analyze_port(cwd_opt.as_deref()).to_json(),
         "ohmyrust_clean" => {

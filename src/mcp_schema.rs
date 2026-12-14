@@ -282,6 +282,18 @@ pub(crate) fn tools_list() -> JsonValue {
                 vec![
                     ("cwd", prop_str("Target project directory")),
                     ("run", prop_bool("Run cargo build --timings first")),
+                    (
+                        "top",
+                        prop_num(
+                            "Maximum number of slowest crates to return (positive integer, default 15)",
+                        ),
+                    ),
+                    (
+                        "threshold_secs",
+                        prop_num(
+                            "Only return crates taking at least this many seconds (non-negative)",
+                        ),
+                    ),
                 ],
                 Vec::new(),
             ),
