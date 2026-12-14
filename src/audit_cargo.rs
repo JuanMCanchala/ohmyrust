@@ -218,6 +218,7 @@ pub(crate) fn audit_cargo_tomls(cwd: &Path, exclude: &[String]) -> Vec<Finding> 
         let mut subtable_start_line = 0_usize;
         let mut subtable_has_git = false;
         let mut subtable_has_pin = false;
+        let mut subtable_openssl_reported = false;
         let flush_subtable = |findings: &mut Vec<Finding>,
                               has_git: &mut bool,
                               has_pin: &mut bool,
@@ -250,32 +251,22 @@ pub(crate) fn audit_cargo_tomls(cwd: &Path, exclude: &[String]) -> Vec<Finding> 
                     &mut subtable_has_pin,
                     subtable_start_line,
                 );
-                in_dep_section = trimmed == "[dependencies]"
-                    || trimmed == "[dev-dependencies]"
-                    || trimmed == "[build-dependencies]"
-                    || trimmed == "[workspace.dependencies]"
-                    || (trimmed.starts_with("[target.")
-                        && (trimmed.ends_with(".dependencies]")
-                            || trimmed.ends_with(".dev-dependencies]")
-                            || trimmed.ends_with(".build-dependencies]")));
                 let inner_hdr = &trimmed[1..trimmed.len() - 1];
-                subtable_crate = if inner_hdr.starts_with("dependencies.")
-                    || inner_hdr.starts_with("dev-dependencies.")
-                    || inner_hdr.starts_with("build-dependencies.")
-                    || inner_hdr.starts_with("workspace.dependencies.")
-                {
-                    inner_hdr
-                        .rsplit('.')
-                        .next()
-                        .map(|s| s.trim_matches(&['"', '\''][..]).to_owned())
-                } else {
-                    None
-                };
+                (in_dep_section, subtable_crate) = parse_dep_table_header(inner_hdr);
                 in_dep_subtable = subtable_crate.is_some();
-                if in_dep_subtable {
-                    in_dep_section = true;
-                }
                 subtable_start_line = idx + 1;
+                subtable_openssl_reported = false;
+                if matches!(subtable_crate.as_deref(), Some("openssl" | "openssl-sys")) {
+                    findings.push(Finding {
+                        rule: "OPENSSL_SYS_DEP".to_owned(),
+                        severity: Severity::Warn,
+                        file: rel.clone(),
+                        line: subtable_start_line,
+                        scope: classify_path(&rel),
+                        message: "Prefer pure-Rust rustls over openssl/openssl-sys to avoid C toolchain & ABI issues.".to_owned(),
+                    });
+                    subtable_openssl_reported = true;
+                }
                 idx += 1;
                 continue;
             }
@@ -359,10 +350,8 @@ pub(crate) fn audit_cargo_tomls(cwd: &Path, exclude: &[String]) -> Vec<Finding> 
                             .to_owned(),
                 });
             }
-            let is_openssl_dep = contains_word(&block, "openssl")
-                || block.contains("openssl-sys")
-                || matches!(subtable_crate.as_deref(), Some("openssl" | "openssl-sys"));
-            if in_dep_section && is_openssl_dep {
+            let is_openssl_dep = contains_word(&block, "openssl") || block.contains("openssl-sys");
+            if in_dep_section && is_openssl_dep && !subtable_openssl_reported {
                 findings.push(Finding {
                     rule: "OPENSSL_SYS_DEP".to_owned(),
                     severity: Severity::Warn,
@@ -371,6 +360,9 @@ pub(crate) fn audit_cargo_tomls(cwd: &Path, exclude: &[String]) -> Vec<Finding> 
                     scope: classify_path(&rel),
                     message: "Prefer pure-Rust rustls over openssl/openssl-sys to avoid C toolchain & ABI issues.".to_owned(),
                 });
+                if in_dep_subtable {
+                    subtable_openssl_reported = true;
+                }
             }
             if block.contains("overflow-checks")
                 && block.contains('=')
@@ -523,6 +515,77 @@ pub(crate) fn is_waived(finding: &Finding, waivers: &[Waiver]) -> bool {
         .any(|w| w.rule == finding.rule && w.file.as_deref().is_none_or(|wf| wf == norm_file))
 }
 
+fn split_toml_table_segments(inner: &str) -> Vec<&str> {
+    let bytes = inner.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+
+    for (i, &b) in bytes.iter().enumerate() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_double = true,
+            b'\'' => in_single = true,
+            b'.' => {
+                segments.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    segments.push(inner[start..].trim());
+    segments
+}
+
+fn unquote_toml_key(segment: &str) -> String {
+    segment.trim_matches(&['"', '\''][..]).to_owned()
+}
+
+fn is_dep_kind(segment: &str) -> bool {
+    matches!(
+        segment,
+        "dependencies" | "dev-dependencies" | "build-dependencies"
+    )
+}
+
+fn parse_dep_table_header(inner: &str) -> (bool, Option<String>) {
+    let segs = split_toml_table_segments(inner);
+    match segs.as_slice() {
+        [kind] if is_dep_kind(kind) => (true, None),
+        ["workspace", "dependencies"] => (true, None),
+        [kind, krate] if is_dep_kind(kind) && !krate.is_empty() => {
+            (true, Some(unquote_toml_key(krate)))
+        }
+        ["workspace", "dependencies", krate] if !krate.is_empty() => {
+            (true, Some(unquote_toml_key(krate)))
+        }
+        ["target", cfg, kind] if !cfg.is_empty() && is_dep_kind(kind) => (true, None),
+        ["target", cfg, kind, krate]
+            if !cfg.is_empty() && is_dep_kind(kind) && !krate.is_empty() =>
+        {
+            (true, Some(unquote_toml_key(krate)))
+        }
+        _ => (false, None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,5 +603,54 @@ mod tests {
             strip_toml_inline_comment("rustls = \"0.23\" # replaces openssl-sys"),
             "rustls = \"0.23\" "
         );
+    }
+
+    #[test]
+    fn openssl_subtable_reports_once_and_target_dep_subtables_are_audited() {
+        let unique = format!(
+            "ohmyrust-audit-cargo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let root = std::env::temp_dir().join(unique);
+        assert!(fs::create_dir_all(&root).is_ok());
+        let cargo_toml = root.join("Cargo.toml");
+        let content = r#"[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies.openssl]
+version = "0.10"
+features = ["vendored"]
+optional = true
+
+[target.'cfg(unix)'.dependencies.my-git-dep]
+git = "https://github.com/example/repo"
+
+[target.'cfg(unix)'.dependencies.openssl-sys]
+version = "0.9"
+"#;
+        assert!(fs::write(&cargo_toml, content).is_ok());
+
+        let findings = audit_cargo_tomls(&root, &[]);
+        let openssl_findings: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.rule == "OPENSSL_SYS_DEP")
+            .collect();
+        assert_eq!(openssl_findings.len(), 2);
+        assert_eq!(openssl_findings[0].line, 6);
+        assert_eq!(openssl_findings[1].line, 14);
+
+        let git_findings: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.rule == "UNPINNED_GIT_DEP")
+            .collect();
+        assert_eq!(git_findings.len(), 1);
+        assert_eq!(git_findings[0].line, 11);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
