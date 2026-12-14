@@ -113,11 +113,7 @@ fn format_human_receipt(val: &JsonValue) -> String {
 pub fn format_markdown_receipt(val: &JsonValue) -> String {
     let mut lines = Vec::new();
     let tainted = bool_field(val, "tainted").unwrap_or(false);
-    let badge = if tainted {
-        "TAINTED"
-    } else {
-        "UNTAINTED"
-    };
+    let badge = if tainted { "TAINTED" } else { "UNTAINTED" };
     let git_head = escape_md_cell(str_field(val, "git_head").unwrap_or("-"));
     let lock_hash = escape_md_cell(str_field(val, "cargo_lock_hash").unwrap_or("-"));
 
@@ -250,7 +246,10 @@ pub fn format_markdown_diff(diff_val: &JsonValue) -> String {
     ] {
         let delta = int_field(diff_val, key).unwrap_or(0);
         let status = if delta > 0 { "REGRESSED" } else { "OK" };
-        lines.push(format!("| {label} | {} | `{status}` |", format_delta(delta)));
+        lines.push(format!(
+            "| {label} | {} | `{status}` |",
+            format_delta(delta)
+        ));
     }
 
     lines.join("\n")
