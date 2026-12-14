@@ -397,7 +397,10 @@ pub fn run_prescribe(opts: &PrescriptionOptions) -> Result<(JsonValue, String), 
 
 /// Formats a `run_prescribe` JSON envelope as a GitHub-flavored Markdown code-review checklist.
 pub fn format_prescribe_markdown(envelope: &JsonValue) -> String {
-    let mut lines = vec!["### ohmyrust Prescription Checklist".to_owned(), String::new()];
+    let mut lines = vec![
+        "### ohmyrust Prescription Checklist".to_owned(),
+        String::new(),
+    ];
     let cases = envelope
         .as_object()
         .and_then(|o| o.get("cases"))
@@ -476,9 +479,18 @@ pub fn run_cli(args: &[String]) -> i32 {
                     opts.diagnoses = Some(v.into());
                 } else if let Some(v) = required_value(&mut cur, arg, "--format")? {
                     match v {
-                        "human" => { markdown = false; format_json = false; }
-                        "markdown" => { markdown = true; format_json = false; }
-                        "json" => { format_json = true; markdown = false; }
+                        "human" => {
+                            markdown = false;
+                            format_json = false;
+                        }
+                        "markdown" => {
+                            markdown = true;
+                            format_json = false;
+                        }
+                        "json" => {
+                            format_json = true;
+                            markdown = false;
+                        }
                         other => {
                             return Err(format!(
                                 "Unknown --format '{other}'; expected human, json, or markdown"
