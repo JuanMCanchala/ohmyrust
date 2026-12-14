@@ -379,6 +379,70 @@ fn execute_tool(name: &str, args: &BTreeMap<String, JsonValue>) -> Result<JsonVa
     Ok(JsonValue::from_pairs(pairs))
 }
 
+fn resources_list() -> JsonValue {
+    JsonValue::from_pairs(vec![(
+        "resources",
+        JsonValue::Array(vec![
+            JsonValue::from_pairs(vec![
+                (
+                    "uri",
+                    JsonValue::String("ohmyrust://project.json".to_owned()),
+                ),
+                ("name", JsonValue::String(".ohmyrust/project.json".to_owned())),
+                (
+                    "description",
+                    JsonValue::String(
+                        "Project waivers, rules, and metadata (.ohmyrust/project.json)".to_owned(),
+                    ),
+                ),
+                (
+                    "mimeType",
+                    JsonValue::String("application/json".to_owned()),
+                ),
+            ]),
+            JsonValue::from_pairs(vec![
+                (
+                    "uri",
+                    JsonValue::String("ohmyrust://receipt.json".to_owned()),
+                ),
+                ("name", JsonValue::String(".ohmyrust/receipt.json".to_owned())),
+                (
+                    "description",
+                    JsonValue::String(
+                        "Latest verification gate receipt (.ohmyrust/receipt.json)".to_owned(),
+                    ),
+                ),
+                (
+                    "mimeType",
+                    JsonValue::String("application/json".to_owned()),
+                ),
+            ]),
+        ]),
+    )])
+}
+
+pub(crate) fn read_resource(uri: &str, cwd: &Path) -> Result<JsonValue, String> {
+    let rel = match uri {
+        "ohmyrust://project.json" => ".ohmyrust/project.json",
+        "ohmyrust://receipt.json" => ".ohmyrust/receipt.json",
+        _ => return Err(format!("Unknown resource URI: '{uri}'")),
+    };
+    let path = cwd.join(rel);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    Ok(JsonValue::from_pairs(vec![(
+        "contents",
+        JsonValue::Array(vec![JsonValue::from_pairs(vec![
+            ("uri", JsonValue::String(uri.to_owned())),
+            (
+                "mimeType",
+                JsonValue::String("application/json".to_owned()),
+            ),
+            ("text", JsonValue::String(text)),
+        ])]),
+    )]))
+}
+
 pub fn handle_mcp_request(line: &str) -> Option<String> {
     let Ok(val) = parse_json(line) else {
         return Some(json_rpc_error(JsonValue::Null, -32700, "Parse error").to_compact_string());
@@ -411,7 +475,10 @@ pub fn handle_mcp_request(line: &str) -> Option<String> {
                 ),
                 (
                     "capabilities",
-                    JsonValue::from_pairs(vec![("tools", JsonValue::object())]),
+                    JsonValue::from_pairs(vec![
+                        ("tools", JsonValue::object()),
+                        ("resources", JsonValue::object()),
+                    ]),
                 ),
                 (
                     "serverInfo",
@@ -424,6 +491,19 @@ pub fn handle_mcp_request(line: &str) -> Option<String> {
         ),
         "ping" => json_rpc_result(id, JsonValue::object()),
         "tools/list" => json_rpc_result(id, tools_list()),
+        "resources/list" => json_rpc_result(id, resources_list()),
+        "resources/read" => {
+            let uri = obj
+                .get("params")
+                .and_then(JsonValue::as_object)
+                .and_then(|p| p.get("uri"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("");
+            match read_resource(uri, &resolve_cwd(None)) {
+                Ok(res) => json_rpc_result(id, res),
+                Err(msg) => json_rpc_error(id, -32602, &msg),
+            }
+        }
         "tools/call" => {
             let params = obj.get("params").and_then(JsonValue::as_object);
             let tool_name = params
@@ -528,4 +608,57 @@ pub fn run_cli(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{handle_mcp_request, read_resource};
+    use crate::json::parse_json;
+
+    #[test]
+    fn mcp_initialize_and_resources_list_advertise_project_and_receipt() {
+        let init_raw = handle_mcp_request(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        )
+        .expect("initialize returns response");
+        let init = parse_json(&init_raw).expect("valid JSON");
+        assert!(
+            init.as_object()
+                .and_then(|o| o.get("result"))
+                .and_then(crate::json::JsonValue::as_object)
+                .and_then(|r| r.get("capabilities"))
+                .and_then(crate::json::JsonValue::as_object)
+                .is_some_and(|c| c.contains_key("resources"))
+        );
+
+        let list_raw = handle_mcp_request(
+            r#"{"jsonrpc":"2.0","id":2,"method":"resources/list"}"#,
+        )
+        .expect("resources/list returns response");
+        assert!(list_raw.contains("ohmyrust://project.json"));
+        assert!(list_raw.contains("ohmyrust://receipt.json"));
+    }
+
+    #[test]
+    fn mcp_read_resource_reads_project_and_receipt_files() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("ohmyrust-mcp-res-{nanos}"));
+        let meta_dir = dir.join(".ohmyrust");
+        fs::create_dir_all(&meta_dir).expect("create .ohmyrust dir");
+        fs::write(meta_dir.join("project.json"), r#"{"waivers":[]}"#).expect("write project.json");
+        fs::write(meta_dir.join("receipt.json"), r#"{"tainted":false}"#).expect("write receipt.json");
+
+        let proj = read_resource("ohmyrust://project.json", &dir).expect("read project resource");
+        assert!(proj.to_compact_string().contains("waivers"));
+        let rcpt = read_resource("ohmyrust://receipt.json", &dir).expect("read receipt resource");
+        assert!(rcpt.to_compact_string().contains("tainted"));
+        assert!(read_resource("ohmyrust://unknown.json", &dir).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
