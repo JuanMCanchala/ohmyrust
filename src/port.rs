@@ -111,7 +111,12 @@ fn has_toml_dep(cargo_toml: &str, crate_name: &str) -> bool {
     })
 }
 
-fn scan_bridge_markers(dir: &Path, found_cgo: &mut bool, found_swift_ffi: &mut bool, found_kotlin_jni: &mut bool) {
+fn scan_bridge_markers(
+    dir: &Path,
+    found_cgo: &mut bool,
+    found_swift_ffi: &mut bool,
+    found_kotlin_jni: &mut bool,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -120,7 +125,14 @@ fn scan_bridge_markers(dir: &Path, found_cgo: &mut bool, found_swift_ffi: &mut b
         let name_str = name.to_string_lossy();
         if matches!(
             name_str.as_ref(),
-            "target" | ".git" | "node_modules" | ".venv" | "venv" | "dist" | "build" | "__pycache__"
+            "target"
+                | ".git"
+                | "node_modules"
+                | ".venv"
+                | "venv"
+                | "dist"
+                | "build"
+                | "__pycache__"
         ) {
             continue;
         }
@@ -147,16 +159,17 @@ fn scan_bridge_markers(dir: &Path, found_cgo: &mut bool, found_swift_ffi: &mut b
             } else if ext == "swift" && !*found_swift_ffi {
                 if let Ok(content) = fs::read_to_string(&path)
                     && (content.contains("@_silgen_name")
-                        || content.contains("import Foundation") && content.contains("UnsafePointer"))
+                        || content.contains("import Foundation")
+                            && content.contains("UnsafePointer"))
                 {
                     *found_swift_ffi = true;
                 }
-            } else if (ext == "kt" || ext == "kts") && !*found_kotlin_jni {
-                if let Ok(content) = fs::read_to_string(&path)
-                    && (content.contains("external fun ") || content.contains("System.loadLibrary("))
-                {
-                    *found_kotlin_jni = true;
-                }
+            } else if (ext == "kt" || ext == "kts")
+                && !*found_kotlin_jni
+                && let Ok(content) = fs::read_to_string(&path)
+                && (content.contains("external fun ") || content.contains("System.loadLibrary("))
+            {
+                *found_kotlin_jni = true;
             }
         }
     }
@@ -195,7 +208,12 @@ fn detect_bridges(cwd: &Path) -> Vec<String> {
     let mut found_cgo = false;
     let mut found_swift_ffi = false;
     let mut found_kotlin_jni = false;
-    scan_bridge_markers(cwd, &mut found_cgo, &mut found_swift_ffi, &mut found_kotlin_jni);
+    scan_bridge_markers(
+        cwd,
+        &mut found_cgo,
+        &mut found_swift_ffi,
+        &mut found_kotlin_jni,
+    );
     if found_cgo {
         push_unique(&mut bridges, "cgo");
     }
