@@ -1,11 +1,74 @@
 use std::path::Path;
 
 use crate::audit::{AuditOptions, AuditReport, RULES, Severity, run_audit};
+use crate::audit_scope::Scope;
 use crate::cli::{ArgCursor, StrictMode, push_csv, required_value};
 use crate::fs_util::{resolve_cwd, sanitize_terminal_text, write_stdout_line};
 use crate::json::JsonValue;
 
+/// Per-rule finding totals used by `audit --summary`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleSummary {
+    pub rule: String,
+    pub severity: Severity,
+    pub count: usize,
+    pub production: usize,
+}
+
 impl AuditReport {
+    /// Groups findings by rule, sorted by count descending then rule id ascending.
+    pub fn rule_summary(&self) -> Vec<RuleSummary> {
+        let mut rows: Vec<RuleSummary> = Vec::new();
+        for f in &self.findings {
+            let production = usize::from(f.scope == Scope::Production);
+            if let Some(row) = rows.iter_mut().find(|r| r.rule == f.rule) {
+                row.count += 1;
+                row.production += production;
+            } else {
+                rows.push(RuleSummary {
+                    rule: f.rule.clone(),
+                    severity: f.severity,
+                    count: 1,
+                    production,
+                });
+            }
+        }
+        rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.rule.cmp(&b.rule)));
+        rows
+    }
+
+    /// Same as [`AuditReport::to_json`], plus a `summary` array of per-rule totals.
+    pub fn to_json_with_summary(&self) -> JsonValue {
+        let summary: Vec<JsonValue> = self
+            .rule_summary()
+            .iter()
+            .map(|r| {
+                JsonValue::from_pairs(vec![
+                    ("rule", JsonValue::String(r.rule.clone())),
+                    (
+                        "severity",
+                        JsonValue::String(r.severity.as_str().to_owned()),
+                    ),
+                    (
+                        "count",
+                        JsonValue::Integer(i64::try_from(r.count).unwrap_or(0)),
+                    ),
+                    (
+                        "production_count",
+                        JsonValue::Integer(i64::try_from(r.production).unwrap_or(0)),
+                    ),
+                ])
+            })
+            .collect();
+        match self.to_json() {
+            JsonValue::Object(mut map) => {
+                map.insert("summary".to_owned(), JsonValue::Array(summary));
+                JsonValue::Object(map)
+            }
+            other => other,
+        }
+    }
+
     pub fn to_json(&self) -> JsonValue {
         let findings_json: Vec<JsonValue> = self
             .findings
@@ -181,6 +244,29 @@ fn to_sarif(report: &AuditReport) -> JsonValue {
     ])
 }
 
+/// Renders the human `--summary` table (header row plus one row per rule).
+/// Returns no lines when there are no rows.
+fn format_summary(rows: &[RuleSummary]) -> Vec<String> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let width = rows.iter().map(|r| r.rule.len()).max().unwrap_or(0).max(4);
+    let mut lines = vec![format!(
+        "  {:<width$} {:<8} {:>5} {:>10}",
+        "RULE", "SEVERITY", "COUNT", "PRODUCTION"
+    )];
+    for r in rows {
+        lines.push(format!(
+            "  {:<width$} {:<8} {:>5} {:>10}",
+            r.rule,
+            r.severity.as_str(),
+            r.count,
+            r.production
+        ));
+    }
+    lines
+}
+
 pub fn run_cli(args: &[String]) -> i32 {
     let mut cwd = resolve_cwd(None);
     let mut format = AuditFormat::Human;
@@ -191,13 +277,14 @@ pub fn run_cli(args: &[String]) -> i32 {
     let mut exclude = Vec::new();
     let mut rules_filter = Vec::new();
     let mut changed_only = false;
+    let mut summary = false;
 
     let mut cur = ArgCursor::new(args);
     let mut cli_err: Option<String> = None;
     while let Some(arg) = cur.next_arg() {
         if arg == "-h" || arg == "--help" {
             println!(
-                "Usage: ohmyrust audit [--cwd <dir>] [--strict] [--changed] [--list-rules] [--format human|json|github|sarif] [--min-score <0-100>] [--min-normalized-score <0-100>] [--exclude <csv>] [--rule <csv>]"
+                "Usage: ohmyrust audit [--cwd <dir>] [--strict] [--changed] [--list-rules] [--format human|json|github|sarif] [--min-score <0-100>] [--min-normalized-score <0-100>] [--exclude <csv>] [--rule <csv>] [--summary]"
             );
             return 0;
         } else if arg == "--json" {
@@ -206,6 +293,8 @@ pub fn run_cli(args: &[String]) -> i32 {
             strict = StrictMode::Strict;
         } else if arg == "--changed" {
             changed_only = true;
+        } else if arg == "--summary" {
+            summary = true;
         } else if arg == "--list-rules" {
             list_rules = true;
         } else {
@@ -376,7 +465,12 @@ pub fn run_cli(args: &[String]) -> i32 {
 
     match format {
         AuditFormat::Json => {
-            write_stdout_line(&report.to_json().to_pretty_string());
+            let json = if summary {
+                report.to_json_with_summary()
+            } else {
+                report.to_json()
+            };
+            write_stdout_line(&json.to_pretty_string());
         }
         AuditFormat::Sarif => {
             write_stdout_line(&to_sarif(&report).to_pretty_string());
@@ -433,6 +527,14 @@ pub fn run_cli(args: &[String]) -> i32 {
             )) {
                 return report.exit_code;
             }
+            if summary {
+                for line in format_summary(&report.rule_summary()) {
+                    if !write_stdout_line(&line) {
+                        break;
+                    }
+                }
+                return report.exit_code;
+            }
             for f in &report.findings {
                 if !write_stdout_line(&format!(
                     "  [{}] {}:{} ({}) {}",
@@ -449,4 +551,118 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
 
     report.exit_code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::Finding;
+
+    fn report(findings: Vec<Finding>) -> AuditReport {
+        AuditReport {
+            status: "ok".to_owned(),
+            exit_code: 0,
+            score: 100,
+            normalized_score: 100,
+            cwd: std::path::PathBuf::from("."),
+            files_scanned: 0,
+            lines_scanned: 0,
+            production_lines_scanned: 0,
+            errors: 0,
+            warnings: 0,
+            waived_count: 0,
+            findings_by_scope: std::collections::BTreeMap::new(),
+            density_per_kloc: 0.0,
+            findings,
+        }
+    }
+
+    #[test]
+    fn rule_summary_sorts_by_count_then_rule_and_counts_production() {
+        let r = report(vec![
+            Finding::new(
+                "B_RULE",
+                Severity::Warn,
+                "src/a.rs",
+                1,
+                "m",
+                Scope::Production,
+            ),
+            Finding::new(
+                "A_RULE",
+                Severity::Error,
+                "src/a.rs",
+                2,
+                "m",
+                Scope::Production,
+            ),
+            Finding::new("C_RULE", Severity::Warn, "tests/t.rs", 1, "m", Scope::Test),
+            Finding::new(
+                "C_RULE",
+                Severity::Warn,
+                "src/b.rs",
+                3,
+                "m",
+                Scope::Production,
+            ),
+            Finding::new("C_RULE", Severity::Warn, "tests/t.rs", 4, "m", Scope::Test),
+        ]);
+        let rows = r.rule_summary();
+        let ids: Vec<&str> = rows.iter().map(|x| x.rule.as_str()).collect();
+        assert_eq!(ids, ["C_RULE", "A_RULE", "B_RULE"]);
+        assert_eq!((rows[0].count, rows[0].production), (3, 1));
+
+        let lines = format_summary(&rows);
+        assert_eq!(lines[0], "  RULE   SEVERITY COUNT PRODUCTION");
+        assert_eq!(lines[1], "  C_RULE warn         3          1");
+    }
+
+    #[test]
+    fn json_summary_only_present_when_requested() {
+        let r = report(vec![
+            Finding::new(
+                "A_RULE",
+                Severity::Error,
+                "src/a.rs",
+                1,
+                "m",
+                Scope::Production,
+            ),
+            Finding::new("B_RULE", Severity::Warn, "tests/t.rs", 1, "m", Scope::Test),
+            Finding::new("B_RULE", Severity::Warn, "tests/t.rs", 2, "m", Scope::Test),
+        ]);
+        let plain = r.to_json();
+        assert!(
+            plain
+                .as_object()
+                .is_some_and(|o| !o.contains_key("summary"))
+        );
+
+        let with = r.to_json_with_summary();
+        let mut obj = with.as_object().cloned().unwrap_or_default();
+        let summary = obj.remove("summary").unwrap_or(JsonValue::Null);
+        let rows = summary.as_array().cloned().unwrap_or_default();
+        assert_eq!(rows.len(), 2);
+        let expected = [("B_RULE", "warn", 2, 0), ("A_RULE", "error", 1, 1)];
+        for (row, (rule, sev, count, prod)) in rows.iter().zip(expected) {
+            let o = row.as_object().cloned().unwrap_or_default();
+            assert_eq!(o.len(), 4, "{row:?}");
+            assert_eq!(o.get("rule"), Some(&JsonValue::String(rule.to_owned())));
+            assert_eq!(o.get("severity"), Some(&JsonValue::String(sev.to_owned())));
+            assert_eq!(o.get("count"), Some(&JsonValue::Integer(count)));
+            assert_eq!(o.get("production_count"), Some(&JsonValue::Integer(prod)));
+        }
+        // Everything except `summary` matches the plain JSON.
+        assert_eq!(JsonValue::Object(obj), plain);
+    }
+
+    #[test]
+    fn zero_findings_yield_empty_summary() {
+        let r = report(Vec::new());
+        assert!(r.rule_summary().is_empty());
+        assert!(format_summary(&r.rule_summary()).is_empty());
+        let with = r.to_json_with_summary();
+        let summary = with.as_object().and_then(|o| o.get("summary"));
+        assert_eq!(summary, Some(&JsonValue::Array(Vec::new())));
+    }
 }

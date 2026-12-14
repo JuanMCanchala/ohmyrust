@@ -2773,3 +2773,104 @@ fn audit_min_normalized_score_waive_list_remove_and_deps_fail_flags() {
     assert_eq!(ssl_fail.exit_code, 2);
     assert!(ssl_fail.has_openssl_sys);
 }
+
+#[test]
+#[allow(clippy::expect_used, reason = "integration test setup")]
+fn audit_summary_flag_prints_per_rule_breakdown_and_keeps_default_output() {
+    let tmp = TempGuard(temp_dir("audit-summary"));
+    fs::create_dir_all(tmp.0.join("src")).expect("mkdir src");
+    fs::write(
+        tmp.0.join("Cargo.toml"),
+        "[package]\nname = \"s\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write manifest");
+    fs::write(
+        tmp.0.join("src/lib.rs"),
+        "pub fn a(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\npub fn b(x: Option<u8>) -> u8 {\n    x.unwrap()\n}\n",
+    )
+    .expect("write lib");
+    let cwd = tmp.0.to_string_lossy().into_owned();
+    let run = |extra: &[&str]| {
+        let out = Command::new(ohmyrust_bin())
+            .args(["audit", "--cwd", &cwd])
+            .args(extra)
+            .output()
+            .expect("run audit");
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            out.status.code(),
+        )
+    };
+
+    let (plain, plain_code) = run(&[]);
+    assert!(plain.contains("src/lib.rs:2 (PROD_UNWRAP)"), "{plain}");
+    assert!(!plain.contains("PRODUCTION"), "{plain}");
+
+    let (summary, summary_code) = run(&["--summary"]);
+    assert_eq!(plain_code, summary_code);
+    assert!(summary.contains("RULE"), "{summary}");
+    assert!(!summary.contains("src/lib.rs:2"), "{summary}");
+    let row = summary
+        .lines()
+        .find(|l| l.contains("PROD_UNWRAP"))
+        .expect("summary row");
+    let cols: Vec<&str> = row.split_whitespace().collect();
+    assert_eq!(cols, ["PROD_UNWRAP", "error", "2", "2"], "{summary}");
+
+    let (json_plain, json_plain_code) = run(&["--json"]);
+    assert_eq!(json_plain_code, plain_code);
+    assert!(!json_plain.contains("\"summary\""), "{json_plain}");
+    let (json_summary, json_summary_code) = run(&["--json", "--summary"]);
+    assert_eq!(json_summary_code, plain_code);
+    let plain_val = ohmyrust::json::parse_json(&json_plain).expect("parse plain json");
+    let mut summary_val = ohmyrust::json::parse_json(&json_summary).expect("parse summary json");
+    let summary_arr = summary_val
+        .as_object_mut()
+        .and_then(|o| o.remove("summary"))
+        .expect("summary key");
+    assert_eq!(summary_val, plain_val, "other keys must match");
+    let rows = summary_arr.as_array().expect("summary array");
+    assert_eq!(rows.len(), 1);
+    let row = rows[0].as_object().expect("row object");
+    assert_eq!(row.len(), 4);
+    assert_eq!(row["rule"].as_str(), Some("PROD_UNWRAP"));
+    assert_eq!(row["severity"].as_str(), Some("error"));
+    assert_eq!(row["count"], ohmyrust::json::JsonValue::Integer(2));
+    assert_eq!(
+        row["production_count"],
+        ohmyrust::json::JsonValue::Integer(2)
+    );
+
+    // Zero findings: no table header in human output, empty array in JSON.
+    let clean = TempGuard(temp_dir("audit-summary-clean"));
+    fs::create_dir_all(clean.0.join("src")).expect("mkdir src");
+    fs::write(
+        clean.0.join("Cargo.toml"),
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write manifest");
+    fs::write(clean.0.join("src/lib.rs"), "pub fn a() {}\n").expect("write lib");
+    let clean_cwd = clean.0.to_string_lossy().into_owned();
+    let run_clean = |extra: &[&str]| {
+        let out = Command::new(ohmyrust_bin())
+            .args(["audit", "--cwd", &clean_cwd])
+            .args(extra)
+            .output()
+            .expect("run audit");
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            out.status.code(),
+        )
+    };
+    let (clean_plain, clean_code) = run_clean(&[]);
+    let (clean_summary, clean_summary_code) = run_clean(&["--summary"]);
+    assert_eq!(clean_code, clean_summary_code);
+    assert_eq!(clean_plain, clean_summary, "no orphan header");
+    assert!(!clean_summary.contains("SEVERITY"), "{clean_summary}");
+    let (clean_json, _) = run_clean(&["--json", "--summary"]);
+    let clean_val = ohmyrust::json::parse_json(&clean_json).expect("parse clean json");
+    assert_eq!(
+        clean_val.as_object().and_then(|o| o.get("summary")),
+        Some(&ohmyrust::json::JsonValue::Array(Vec::new()))
+    );
+}
