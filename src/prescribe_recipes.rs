@@ -58,6 +58,19 @@ pub(crate) fn recipe(rule: &str) -> Recipe {
             1,
             true
         ),
+        "MISSING_SAFETY_DOC" => r!(
+            "document-caller-obligations",
+            "Add a # Safety section to the doc comment stating every caller obligation.",
+            "Make the function safe by validating the obligations inside a safe wrapper.",
+            "What must callers guarantee about pointers, lifetimes, aliasing and thread safety?",
+            "A // SAFETY: comment at the definition does not reach callers; the contract belongs in rustdoc.",
+            "Build the docs and check the # Safety section against every unsafe operation in the body.",
+            5,
+            3,
+            3,
+            1,
+            true
+        ),
         "ALLOW_WITHOUT_REASON" => r!(
             "justify-narrow-lint-exception",
             "Remove the allow or add the specific reason at the narrowest scope.",

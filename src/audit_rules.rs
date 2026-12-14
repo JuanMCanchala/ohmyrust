@@ -119,6 +119,128 @@ pub(crate) fn has_unsafe_item(code: &str) -> bool {
     false
 }
 
+/// True for a `pub unsafe fn` declaration (including `pub(crate)`,
+/// `pub const unsafe fn`, and `pub unsafe extern "C" fn`) in stripped code.
+pub(crate) fn is_pub_unsafe_fn(code: &str) -> bool {
+    let tokens = tokenize(code);
+    let Some(pub_idx) = tokens.iter().position(|t| *t == "pub") else {
+        return false;
+    };
+    let mut idx = pub_idx + 1;
+    // Optional restricted visibility: pub(crate) / pub(super) / pub(in path).
+    if tokens.get(idx) == Some(&"(") {
+        let mut depth = 0_usize;
+        while idx < tokens.len() {
+            match tokens[idx] {
+                "(" => depth += 1,
+                ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        idx += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            idx += 1;
+        }
+    }
+    let mut saw_unsafe = false;
+    loop {
+        match tokens.get(idx).copied() {
+            Some("const" | "async" | "default") => idx += 1,
+            Some("unsafe") => {
+                saw_unsafe = true;
+                idx += 1;
+            }
+            Some("extern") => {
+                idx += 1;
+                // ABI string literal (contents are stripped to `""`).
+                if tokens.get(idx) == Some(&"\"\"") {
+                    idx += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    saw_unsafe && tokens.get(idx) == Some(&"fn")
+}
+
+fn tokenize(code: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut chars = code.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            let mut end = i + ch.len_utf8();
+            while let Some(&(j, next)) = chars.peek() {
+                if next.is_ascii_alphanumeric() || next == '_' {
+                    end = j + next.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            tokens.push(&code[i..end]);
+        } else if ch == '"' && code[i..].starts_with("\"\"") {
+            tokens.push("\"\"");
+            chars.next();
+        } else if ch == '(' || ch == ')' {
+            tokens.push(&code[i..i + 1]);
+        }
+    }
+    tokens
+}
+
+fn is_safety_heading(text: &str) -> bool {
+    let text = text.trim_start();
+    let hashes = text.chars().take_while(|c| *c == '#').count();
+    if hashes == 0 {
+        return false;
+    }
+    let rest = text[hashes..].trim_start();
+    rest == "Safety"
+        || rest
+            .strip_prefix("Safety")
+            .is_some_and(|tail| tail.starts_with(|c: char| !c.is_alphanumeric() && c != '_'))
+}
+
+/// True when the doc comment / `#[doc = "..."]` attributes directly above
+/// `lines[idx]` contain a `# Safety` heading.
+pub(crate) fn has_safety_doc_heading(lines: &[&str], idx: usize) -> bool {
+    let mut back = idx;
+    while back > 0 {
+        back -= 1;
+        let prev = lines[back].trim();
+        if prev.starts_with("///") && !prev.starts_with("////") {
+            if is_safety_heading(&prev[3..]) {
+                return true;
+            }
+        } else if prev.starts_with("#[") {
+            if prev.contains("doc") && contains_safety_heading(prev) {
+                return true;
+            }
+        } else if prev.starts_with("/**") || prev.starts_with('*') || prev.ends_with("*/") {
+            if contains_safety_heading(prev) {
+                return true;
+            }
+        } else {
+            break;
+        }
+    }
+    false
+}
+
+fn contains_safety_heading(text: &str) -> bool {
+    let mut start = 0;
+    while let Some(pos) = text[start..].find('#') {
+        if is_safety_heading(&text[start + pos..]) {
+            return true;
+        }
+        start += pos + 1;
+    }
+    false
+}
+
 pub(crate) fn has_raw_bool_param(code: &str) -> bool {
     let Some(fn_pos) = code.find("fn ") else {
         return false;
@@ -248,6 +370,46 @@ mod tests {
         assert!(has_raw_bool_param(
             "pub fn run<T: Fn()>(flag: bool, cb: T) {}"
         ));
+    }
+
+    #[test]
+    fn pub_unsafe_fn_detection() {
+        assert!(is_pub_unsafe_fn("pub unsafe fn read(ptr: *const u8) {}"));
+        assert!(is_pub_unsafe_fn("pub(crate) const unsafe fn read() {}"));
+        assert!(is_pub_unsafe_fn("pub unsafe extern \"\" fn read() {}"));
+        assert!(is_pub_unsafe_fn("    pub unsafe fn read(&self) {}"));
+        assert!(!is_pub_unsafe_fn("pub fn read() {}"));
+        assert!(!is_pub_unsafe_fn("unsafe fn read() {}"));
+        assert!(!is_pub_unsafe_fn("pub unsafe trait Read {}"));
+        assert!(!is_pub_unsafe_fn("pub fn unsafe_read() {}"));
+        assert!(is_pub_unsafe_fn("pub\u{85}unsafe fn read() {}"));
+    }
+
+    #[test]
+    fn safety_doc_heading_detection() {
+        let documented = [
+            "/// Reads a byte.",
+            "///",
+            "/// # Safety",
+            "/// `ptr` must be valid.",
+            "#[inline]",
+            "pub unsafe fn read(ptr: *const u8) {}",
+        ];
+        assert!(has_safety_doc_heading(&documented, 5));
+        let attr_documented = [
+            "#[doc = \" # Safety\"]",
+            "pub unsafe fn read(ptr: *const u8) {}",
+        ];
+        assert!(has_safety_doc_heading(&attr_documented, 1));
+        let undocumented = ["/// Reads a byte.", "pub unsafe fn read(ptr: *const u8) {}"];
+        assert!(!has_safety_doc_heading(&undocumented, 1));
+        let detached = ["/// # Safety", "", "pub unsafe fn read(ptr: *const u8) {}"];
+        assert!(!has_safety_doc_heading(&detached, 2));
+        let prose_only = [
+            "/// Safety: ptr must be valid.",
+            "pub unsafe fn read(ptr: *const u8) {}",
+        ];
+        assert!(!has_safety_doc_heading(&prose_only, 1));
     }
 
     #[test]

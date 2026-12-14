@@ -372,7 +372,7 @@ mod tests {
     });
 
     assert_eq!(report.exit_code, 2);
-    assert_eq!(RULES.len(), 24);
+    assert_eq!(RULES.len(), 25);
 
     let rules_hit: Vec<&str> = report.findings.iter().map(|f| f.rule.as_str()).collect();
     for expected in [
@@ -2772,4 +2772,51 @@ fn audit_min_normalized_score_waive_list_remove_and_deps_fail_flags() {
     });
     assert_eq!(ssl_fail.exit_code, 2);
     assert!(ssl_fail.has_openssl_sys);
+}
+
+#[test]
+fn audit_flags_pub_unsafe_fn_without_safety_doc() {
+    let tmp = TempGuard(temp_dir("missing-safety-doc"));
+    fs::create_dir_all(tmp.0.join("src")).expect("mkdir src");
+    fs::create_dir_all(tmp.0.join("tests")).expect("mkdir tests");
+    fs::write(
+        tmp.0.join("src/lib.rs"),
+        "/// Reads a byte.\npub unsafe fn undocumented(ptr: *const u8) -> u8 {\n    // SAFETY: caller guarantees ptr is valid for reads.\n    unsafe { *ptr }\n}\n\n/// Reads a byte.\n///\n/// # Safety\n///\n/// `ptr` must be valid for reads.\npub unsafe fn documented(ptr: *const u8) -> u8 {\n    unsafe { *ptr }\n}\n\n#[doc = \" # Safety\"]\n#[doc = \" `ptr` must be valid for reads.\"]\npub unsafe fn attr_documented(ptr: *const u8) -> u8 {\n    unsafe { *ptr }\n}\n\n#[cfg(test)]\nmod tests {\n    pub unsafe fn in_cfg_test(ptr: *const u8) -> u8 {\n        unsafe { *ptr }\n    }\n}\n",
+    )
+    .expect("write lib.rs");
+    fs::write(
+        tmp.0.join("tests/it.rs"),
+        "pub unsafe fn in_tests(ptr: *const u8) -> u8 {\n    unsafe { *ptr }\n}\n",
+    )
+    .expect("write tests/it.rs");
+
+    let report = run_audit(&AuditOptions {
+        cwd: tmp.0.clone(),
+        strict: StrictMode::Normal,
+        exclude: Vec::new(),
+        rules_filter: vec!["MISSING_SAFETY_DOC".to_owned()],
+        changed_only: false,
+    });
+    assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+    assert_eq!(report.findings[0].file, "src/lib.rs");
+    assert_eq!(report.findings[0].line, 2);
+    assert_eq!(report.findings[0].severity, Severity::Warn);
+
+    // The documented functions must not be flagged as undocumented unsafe:
+    // a # Safety section (doc comment or #[doc]) documents the contract.
+    let unsafe_report = run_audit(&AuditOptions {
+        cwd: tmp.0.clone(),
+        strict: StrictMode::Normal,
+        exclude: Vec::new(),
+        rules_filter: vec!["UNDOCUMENTED_UNSAFE".to_owned()],
+        changed_only: false,
+    });
+    assert!(
+        !unsafe_report
+            .findings
+            .iter()
+            .any(|f| f.file == "src/lib.rs" && (f.line == 11 || f.line == 17)),
+        "{:?}",
+        unsafe_report.findings
+    );
 }

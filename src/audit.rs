@@ -12,7 +12,7 @@ use crate::audit_cargo::{
 };
 use crate::audit_rules::{
     collect_attribute_span, collect_multiline_span, has_box_dyn_error_pub_api, has_raw_bool_param,
-    has_unsafe_item, is_silent_error_drop,
+    has_safety_doc_heading, has_unsafe_item, is_pub_unsafe_fn, is_silent_error_drop,
 };
 use crate::audit_scope::{Scope, classify_path};
 use crate::audit_strip::{
@@ -349,7 +349,11 @@ fn audit_lines(lines: &[&str], rel_path: &str) -> (Vec<Finding>, usize) {
         }
 
         if has_unsafe_item(code) {
-            let mut has_safety = raw_line.contains("SAFETY:");
+            // A `# Safety` rustdoc section documents a pub unsafe fn's
+            // caller obligations, so it also satisfies this rule.
+            let mut has_safety_comment = raw_line.contains("SAFETY:");
+            let mut has_safety = has_safety_comment
+                || (is_pub_unsafe_fn(code) && has_safety_doc_heading(lines, idx));
             let mut back = idx;
             while !has_safety && back > 0 {
                 back -= 1;
@@ -360,6 +364,7 @@ fn audit_lines(lines: &[&str], rel_path: &str) -> (Vec<Finding>, usize) {
                     || prev.ends_with("*/");
                 if is_comment_line && prev.contains("SAFETY:") {
                     has_safety = true;
+                    has_safety_comment = true;
                     break;
                 }
                 if !(prev.is_empty() || is_comment_line || prev.starts_with("#[")) {
@@ -375,11 +380,29 @@ fn audit_lines(lines: &[&str], rel_path: &str) -> (Vec<Finding>, usize) {
                     scope: finding_scope,
                     message: "unsafe block/fn missing preceding // SAFETY: comment.".to_owned(),
                 });
-            } else if let (Some(weak_finding), _) =
-                inspect_safety_comment(lines, idx, rel_path, line_num, finding_scope)
+            } else if has_safety_comment
+                && let (Some(weak_finding), _) =
+                    inspect_safety_comment(lines, idx, rel_path, line_num, finding_scope)
             {
                 findings.push(weak_finding);
             }
+        }
+
+        // Callers of a pub unsafe fn need its soundness obligations in
+        // rustdoc, not only in a // SAFETY: comment at the definition.
+        // Test scope (tests/ and #[cfg(test)]) is exempt.
+        if finding_scope.is_production_code()
+            && is_pub_unsafe_fn(code)
+            && !has_safety_doc_heading(lines, idx)
+        {
+            findings.push(Finding {
+                rule: "MISSING_SAFETY_DOC".to_owned(),
+                severity: Severity::Warn,
+                file: rel_path.to_owned(),
+                line: line_num,
+                scope: finding_scope,
+                message: "pub unsafe fn missing a # Safety section in its doc comment; state the caller obligations.".to_owned(),
+            });
         }
 
         let is_allow_attribute =

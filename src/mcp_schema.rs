@@ -101,7 +101,7 @@ pub(crate) fn tools_list() -> JsonValue {
         ),
         tool_def(
             "ohmyrust_audit",
-            "Run 24-rule zero-compile static analysis on a Rust project.",
+            "Run 25-rule zero-compile static analysis on a Rust project.",
             schema_props(
                 vec![
                     ("cwd", prop_str("Target project directory")),
