@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::cli::{ArgCursor, OutputMode, cli_error, required_value};
+use crate::cli::{ArgCursor, OutputMode, StrictMode, cli_error, required_value};
 use crate::deps::find_duplicate_crates;
 use crate::fs_util::{resolve_cwd, run_command_with_timeout};
 use crate::json::{JsonValue, parse_json};
@@ -55,27 +55,39 @@ fn find_latest_timing_html(cwd: &Path) -> Option<PathBuf> {
 
 /// Extract and aggregate crate timing entries from `cargo build --timings` HTML (`UNIT_DATA` JSON array).
 pub fn parse_timing_html(html: &str) -> Vec<CrateTiming> {
-    let Some(start) = html.find("UNIT_DATA") else {
-        return Vec::new();
+    let mut results: Vec<CrateTiming> = crate_totals(html, StrictMode::Normal)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, total)| CrateTiming {
+            name,
+            duration_secs: (total * 100.0).round() / 100.0,
+        })
+        .collect();
+
+    results.sort_by(|a, b| b.duration_secs.total_cmp(&a.duration_secs));
+    results.truncate(15);
+    results
+}
+
+// Existing single-report inspection can salvage partial data. A comparison
+// needs both complete reports to avoid inventing improvements or regressions.
+fn crate_totals(html: &str, mode: StrictMode) -> Option<BTreeMap<String, f64>> {
+    let strict = mode == StrictMode::Strict;
+    let rest = html.split_once("UNIT_DATA")?.1;
+    let slice = &rest[rest.find('[')?..];
+    let end = match find_json_array_end(slice) {
+        Some(end) => end,
+        None if strict => return None,
+        None => slice.len(),
     };
-    let rest = &html[start..];
-    let Some(arr_start) = rest.find('[') else {
-        return Vec::new();
-    };
-    let slice = &rest[arr_start..];
-    let end = find_json_array_end(slice).unwrap_or(slice.len());
     let array_src = &slice[..end];
 
     let mut totals: BTreeMap<String, f64> = BTreeMap::new();
     if let Ok(JsonValue::Array(items)) = parse_json(array_src) {
         for item in items {
-            let Some(obj) = item.as_object() else {
-                continue;
-            };
-            let Some(name) = obj.get("name").and_then(JsonValue::as_str) else {
-                continue;
-            };
-            let dur = match obj.get("duration") {
+            let obj = item.as_object();
+            let name = obj.and_then(|o| o.get("name")).and_then(JsonValue::as_str);
+            let dur = match obj.and_then(|o| o.get("duration")) {
                 Some(JsonValue::Number(n)) => Some(*n),
                 #[expect(
                     clippy::cast_precision_loss,
@@ -84,10 +96,17 @@ pub fn parse_timing_html(html: &str) -> Vec<CrateTiming> {
                 Some(JsonValue::Integer(i)) => Some(*i as f64),
                 _ => None,
             };
-            if let Some(d) = dur {
+            if let (Some(name), Some(d)) = (name, dur) {
+                if strict && (!d.is_finite() || d < 0.0) {
+                    return None;
+                }
                 *totals.entry(name.to_owned()).or_insert(0.0) += d;
+            } else if strict {
+                return None;
             }
         }
+    } else if strict {
+        return None;
     } else {
         for chunk in array_src.split('{').skip(1) {
             let name = extract_json_str_field(chunk, "\"name\"");
@@ -98,21 +117,7 @@ pub fn parse_timing_html(html: &str) -> Vec<CrateTiming> {
         }
     }
 
-    let mut results: Vec<CrateTiming> = totals
-        .into_iter()
-        .map(|(name, total)| CrateTiming {
-            name,
-            duration_secs: (total * 100.0).round() / 100.0,
-        })
-        .collect();
-
-    results.sort_by(|a, b| {
-        b.duration_secs
-            .partial_cmp(&a.duration_secs)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    results.truncate(15);
-    results
+    Some(totals)
 }
 
 fn find_json_array_end(slice: &str) -> Option<usize> {
@@ -306,9 +311,18 @@ impl TimingsReport {
     }
 }
 
-const USAGE: &str = "Usage: ohmyrust timings [--cwd <dir>] [--run] [--json]";
+mod diff;
+
+const USAGE: &str = "Usage: ohmyrust timings [--cwd <dir>] [--run] [--json]
+       ohmyrust timings --diff <base.html> <head.html> [--max-regression-pct <N>] [--cwd <dir>] [--json]";
 
 pub fn run_cli(args: &[String]) -> i32 {
+    if args
+        .iter()
+        .any(|arg| arg == "--diff" || arg.starts_with("--max-regression-pct"))
+    {
+        return crate::cli::case_command_output(args, USAGE, diff::run);
+    }
     let mut cwd_arg: Option<PathBuf> = None;
     let mut mode = OutputMode::Human;
     let mut action = TimingsAction::InspectOnly;
