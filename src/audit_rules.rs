@@ -3,6 +3,8 @@
 //! These helpers inspect already comment/string-stripped Rust source spans and
 //! answer one question each, so `audit.rs` can stay focused on scanning and scoring.
 
+use crate::audit::{Finding, Severity};
+use crate::audit_scope::Scope;
 use crate::audit_strip::{contains_word, contains_word_at_start, is_ident_byte};
 
 pub(crate) fn collect_attribute_span(lines: &[&str], start_idx: usize, max_lines: usize) -> String {
@@ -238,9 +240,73 @@ pub(crate) fn is_silent_error_drop(code: &str) -> bool {
     })
 }
 
+/// True for a `std::process::exit(` / `process::exit(` call in stripped code.
+/// The `process` segment must start at an identifier boundary so names like
+/// `myprocess::exit(` do not match, and `exit` must be the called function so
+/// `process::exit_code(` does not match either.
+pub(crate) fn has_process_exit_call(code: &str) -> bool {
+    let bytes = code.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = code[start..].find("process") {
+        let abs = start + pos;
+        let before_ok = abs == 0 || !is_ident_byte(bytes[abs - 1]);
+        if before_ok {
+            let after = code[abs + "process".len()..].trim_start();
+            if let Some(after_colons) = after.strip_prefix("::") {
+                let after_colons = after_colons.trim_start();
+                if let Some(after_exit) = after_colons.strip_prefix("exit")
+                    && after_exit.trim_start().starts_with('(')
+                {
+                    return true;
+                }
+            }
+        }
+        start = abs + "process".len();
+    }
+    false
+}
+
+/// PROCESS_EXIT_IN_LIB finding for one production line, if it calls
+/// `process::exit`. Binary entry points (`src/main.rs`, `src/bin/**`) own the
+/// process and may exit, so they are exempt; the caller already restricted
+/// this to production scope, which excludes `tests/`, benches, examples,
+/// build scripts, and `#[cfg(test)]` regions.
+pub(crate) fn process_exit_in_lib_finding(
+    code: &str,
+    rel_path: &str,
+    line: usize,
+) -> Option<Finding> {
+    let normalized = rel_path.replace('\\', "/");
+    let segments: Vec<&str> = normalized.split('/').collect();
+    let is_binary_entry = normalized == "src/main.rs"
+        || normalized.ends_with("/src/main.rs")
+        || segments.windows(2).any(|pair| pair == ["src", "bin"]);
+    if is_binary_entry || !has_process_exit_call(code) {
+        return None;
+    }
+    Some(Finding::new(
+        "PROCESS_EXIT_IN_LIB",
+        Severity::Error,
+        rel_path,
+        line,
+        "Avoid std::process::exit in library code; return an error or ExitCode so callers control process exit.",
+        Scope::Production,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_exit_call_matches_only_exit_calls() {
+        assert!(has_process_exit_call("std::process::exit(1);"));
+        assert!(has_process_exit_call("process::exit(0)"));
+        assert!(has_process_exit_call("::std::process :: exit (2);"));
+        assert!(!has_process_exit_call("process::exit_code(1);"));
+        assert!(!has_process_exit_call("myprocess::exit(1);"));
+        assert!(!has_process_exit_call("child.exit(1);"));
+    }
 
     #[test]
     fn raw_bool_param_skips_generic_bounds() {

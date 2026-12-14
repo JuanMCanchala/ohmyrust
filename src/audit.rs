@@ -12,7 +12,7 @@ use crate::audit_cargo::{
 };
 use crate::audit_rules::{
     collect_attribute_span, collect_multiline_span, has_box_dyn_error_pub_api, has_raw_bool_param,
-    has_unsafe_item, is_silent_error_drop,
+    has_unsafe_item, is_silent_error_drop, process_exit_in_lib_finding,
 };
 use crate::audit_scope::{Scope, classify_path};
 use crate::audit_strip::{
@@ -530,6 +530,12 @@ fn audit_lines(lines: &[&str], rel_path: &str) -> (Vec<Finding>, usize) {
                     "Avoid std::mem::transmute in production; use safe conversions or bytemuck."
                         .to_owned(),
             });
+        }
+
+        if finding_scope == Scope::Production
+            && let Some(f) = process_exit_in_lib_finding(code, rel_path, line_num)
+        {
+            findings.push(f);
         }
 
         if finding_scope.is_production_code() && has_unbounded_channel(code) {

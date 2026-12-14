@@ -17,7 +17,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/deps-0-161614" alt="Zero dependencies">
   <img src="https://img.shields.io/badge/pure-Rust-d9532f" alt="Pure Rust">
-  <img src="https://img.shields.io/badge/audit%20rules-24-161614" alt="24 audit rules">
+  <img src="https://img.shields.io/badge/audit%20rules-25-161614" alt="25 audit rules">
   <img src="https://img.shields.io/badge/references-7-d9532f" alt="7 reference guides">
   <img src="https://img.shields.io/badge/agents-6%20supported-161614" alt="6 coding agents">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d9532f" alt="MIT license"></a>
@@ -144,7 +144,7 @@ ohmyrust init --cwd /path/to/rust-project --apply --linker mold --ci github
 
 Idempotently adds [`clippy.toml`](skills/ohmyrust/assets/clippy.toml), [`deny.toml`](skills/ohmyrust/assets/deny.toml), [`justfile`](skills/ohmyrust/assets/justfile), `[lints]` / `[workspace.lints]` ([`lints.toml`](skills/ohmyrust/assets/lints.toml)) into `Cargo.toml`, optional `.github/workflows/ci.yml` ([`ci.yml`](skills/ohmyrust/assets/ci.yml)), optional `.cargo/config.toml` (`mold` or `lld`), and `.ohmyrust/project.json`.
 
-### 4. `audit`, `waive` &amp; `fix` — Zero-Compile 24-Rule Static Scan &amp; Auto-Fix
+### 4. `audit`, `waive` &amp; `fix` — Zero-Compile 25-Rule Static Scan &amp; Auto-Fix
 
 ```bash
 ohmyrust audit --cwd /path/to/rust-project --exclude generated --json
@@ -158,7 +158,7 @@ ohmyrust waive PRINTLN_IN_LIB --reason "CLI-facing library helper" --file src/li
 ohmyrust fix --cwd /path/to/rust-project --apply --resolve-wrapper kache --pin-git
 ```
 
-Scans `.rs` files and `Cargo.toml` in milliseconds for `PROD_UNWRAP`, `PROD_PANIC_MACRO`, `UNDOCUMENTED_UNSAFE`, `ALLOW_WITHOUT_REASON`, `DBG_OR_TODO`, `RAW_BOOL_PARAM`, `BOX_DYN_ERROR_API`, `BLOCKING_IN_ASYNC_FILE`, `SILENT_ERROR_DROP`, `CLONE_DENSITY`, `UNPINNED_GIT_DEP`, `TOKIO_FULL_IN_LIB`, `MUTEX_ACROSS_AWAIT`, `WILDCARD_DEP_VERSION`, `PRINTLN_IN_LIB`, `LARGE_FILE_LOC`, `TRANSMUTE_USAGE`, `HARDCODED_SECRET`, `UNBOUNDED_CHANNEL`, `OPENSSL_SYS_DEP`, `BROAD_ALLOW_SUPPRESSION`, `TRIVIAL_WAIVER_REASON`, `WEAK_SAFETY_COMMENT`, and `OVERFLOW_CHECKS_DISABLED` (exempting `#[cfg(test)]` and `tests/`, with waiver support in `.ohmyrust/project.json`), returning both a raw `0–100` `score` and a size-normalized `normalized_score` derived from production finding density (`density_per_kloc`, floored at 1 KLOC so small repos stay on the same scale while large workspaces do not bottom out at `0`). `--min-score` continues to gate against the raw `score` for backward compatibility. `--summary` replaces the per-finding human listing with a compact per-rule table (rule, severity, count, production count) sorted by count descending, then rule id; with `--json` it adds a `summary` array and otherwise leaves the JSON unchanged. Exit codes are unaffected, and `--summary` is ignored by the `github` and `sarif` formats.
+Scans `.rs` files and `Cargo.toml` in milliseconds for `PROD_UNWRAP`, `PROD_PANIC_MACRO`, `UNDOCUMENTED_UNSAFE`, `ALLOW_WITHOUT_REASON`, `DBG_OR_TODO`, `RAW_BOOL_PARAM`, `BOX_DYN_ERROR_API`, `BLOCKING_IN_ASYNC_FILE`, `SILENT_ERROR_DROP`, `CLONE_DENSITY`, `UNPINNED_GIT_DEP`, `TOKIO_FULL_IN_LIB`, `MUTEX_ACROSS_AWAIT`, `WILDCARD_DEP_VERSION`, `PRINTLN_IN_LIB`, `LARGE_FILE_LOC`, `TRANSMUTE_USAGE`, `HARDCODED_SECRET`, `UNBOUNDED_CHANNEL`, `OPENSSL_SYS_DEP`, `BROAD_ALLOW_SUPPRESSION`, `TRIVIAL_WAIVER_REASON`, `WEAK_SAFETY_COMMENT`, `OVERFLOW_CHECKS_DISABLED`, and `PROCESS_EXIT_IN_LIB` (exempting `#[cfg(test)]` and `tests/`, with waiver support in `.ohmyrust/project.json`), returning both a raw `0–100` `score` and a size-normalized `normalized_score` derived from production finding density (`density_per_kloc`, floored at 1 KLOC so small repos stay on the same scale while large workspaces do not bottom out at `0`). `--min-score` continues to gate against the raw `score` for backward compatibility. `--summary` replaces the per-finding human listing with a compact per-rule table (rule, severity, count, production count) sorted by count descending, then rule id; with `--json` it adds a `summary` array and otherwise leaves the JSON unchanged. Exit codes are unaffected, and `--summary` is ignored by the `github` and `sarif` formats.
 
 ### 5. `port` — Analyze Non-Rust Repos for Migration
 

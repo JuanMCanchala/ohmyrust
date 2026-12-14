@@ -344,6 +344,19 @@ pub(crate) fn recipe(rule: &str) -> Recipe {
             2,
             true
         ),
+        "PROCESS_EXIT_IN_LIB" => r!(
+            "return-exit-decision-to-caller",
+            "Return a typed error or ExitCode and let the binary entry point decide to exit.",
+            "Move the exit call into src/main.rs or src/bin/ behind a library result type.",
+            "Which callers embed this library, and what cleanup or recovery must run before the process ends?",
+            "An exit in a binary target is fine; in library code it skips destructors and denies callers any recovery.",
+            "Exercise the failure path from a caller and confirm it receives the error and controls process exit itself.",
+            5,
+            3,
+            4,
+            2,
+            true
+        ),
         _ => r!(
             "review-unmapped-rule",
             "Review the audit match before proposing a change.",

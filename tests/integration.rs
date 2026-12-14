@@ -373,7 +373,7 @@ mod tests {
     });
 
     assert_eq!(report.exit_code, 2);
-    assert_eq!(RULES.len(), 24);
+    assert_eq!(RULES.len(), 25);
 
     let rules_hit: Vec<&str> = report.findings.iter().map(|f| f.rule.as_str()).collect();
     for expected in [
@@ -432,6 +432,64 @@ mod tests {
         direct
             .iter()
             .any(|f| f.rule == "PROD_UNWRAP" && f.severity == Severity::Error)
+    );
+}
+
+#[test]
+fn process_exit_in_lib_flags_library_code_only() {
+    let tmp = TempGuard(temp_dir("process-exit"));
+    for dir in ["src/bin", "tests"] {
+        fs::create_dir_all(tmp.0.join(dir)).expect("create fixture dir");
+    }
+    fs::write(
+        tmp.0.join("src/lib.rs"),
+        "pub fn bail() { std::process::exit(1); }\n\
+         // std::process::exit(2) in a comment is not a call\n\
+         pub fn note() -> &'static str { \"process::exit(3)\" }\n\
+         #[cfg(test)]\n\
+         mod tests { fn t() { std::process::exit(0); } }\n",
+    )
+    .expect("write src/lib.rs");
+    fs::write(
+        tmp.0.join("src/helper.rs"),
+        "use std::process;\npub fn bail() { process::exit(1); }\n",
+    )
+    .expect("write src/helper.rs");
+    fs::write(
+        tmp.0.join("src/main.rs"),
+        "fn main() { std::process::exit(0); }\n",
+    )
+    .expect("write src/main.rs");
+    fs::write(
+        tmp.0.join("src/bin/tool.rs"),
+        "fn main() { std::process::exit(0); }\n",
+    )
+    .expect("write src/bin/tool.rs");
+    fs::write(
+        tmp.0.join("tests/it.rs"),
+        "fn t() { std::process::exit(0); }\n",
+    )
+    .expect("write tests/it.rs");
+
+    let report = run_audit(&AuditOptions {
+        cwd: tmp.0.clone(),
+        strict: StrictMode::Normal,
+        exclude: Vec::new(),
+        rules_filter: vec!["PROCESS_EXIT_IN_LIB".to_owned()],
+        changed_only: false,
+    });
+    let mut hits: Vec<(&str, usize)> = report
+        .findings
+        .iter()
+        .map(|f| (f.file.as_str(), f.line))
+        .collect();
+    hits.sort_unstable();
+    assert_eq!(hits, [("src/helper.rs", 2), ("src/lib.rs", 1)]);
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| f.severity == Severity::Error)
     );
 }
 
