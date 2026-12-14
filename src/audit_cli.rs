@@ -8,8 +8,8 @@ use crate::json::JsonValue;
 
 /// Per-rule finding totals used by `audit --summary`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuleSummary {
-    pub rule: String,
+pub struct RuleSummary<'a> {
+    pub rule: &'a str,
     pub severity: Severity,
     pub count: usize,
     pub production: usize,
@@ -17,8 +17,8 @@ pub struct RuleSummary {
 
 impl AuditReport {
     /// Groups findings by rule, sorted by count descending then rule id ascending.
-    pub fn rule_summary(&self) -> Vec<RuleSummary> {
-        let mut rows: Vec<RuleSummary> = Vec::new();
+    pub fn rule_summary(&self) -> Vec<RuleSummary<'_>> {
+        let mut rows: Vec<RuleSummary<'_>> = Vec::new();
         for f in &self.findings {
             let production = usize::from(f.scope == Scope::Production);
             if let Some(row) = rows.iter_mut().find(|r| r.rule == f.rule) {
@@ -26,14 +26,14 @@ impl AuditReport {
                 row.production += production;
             } else {
                 rows.push(RuleSummary {
-                    rule: f.rule.clone(),
+                    rule: &f.rule,
                     severity: f.severity,
                     count: 1,
                     production,
                 });
             }
         }
-        rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.rule.cmp(&b.rule)));
+        rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.rule.cmp(b.rule)));
         rows
     }
 
@@ -41,10 +41,10 @@ impl AuditReport {
     pub fn to_json_with_summary(&self) -> JsonValue {
         let summary: Vec<JsonValue> = self
             .rule_summary()
-            .iter()
+            .into_iter()
             .map(|r| {
                 JsonValue::from_pairs(vec![
-                    ("rule", JsonValue::String(r.rule.clone())),
+                    ("rule", JsonValue::String(r.rule.to_owned())),
                     (
                         "severity",
                         JsonValue::String(r.severity.as_str().to_owned()),
@@ -246,7 +246,7 @@ fn to_sarif(report: &AuditReport) -> JsonValue {
 
 /// Renders the human `--summary` table (header row plus one row per rule).
 /// Returns no lines when there are no rows.
-fn format_summary(rows: &[RuleSummary]) -> Vec<String> {
+fn format_summary(rows: &[RuleSummary<'_>]) -> Vec<String> {
     if rows.is_empty() {
         return Vec::new();
     }
@@ -608,7 +608,7 @@ mod tests {
             Finding::new("C_RULE", Severity::Warn, "tests/t.rs", 4, "m", Scope::Test),
         ]);
         let rows = r.rule_summary();
-        let ids: Vec<&str> = rows.iter().map(|x| x.rule.as_str()).collect();
+        let ids: Vec<&str> = rows.iter().map(|x| x.rule).collect();
         assert_eq!(ids, ["C_RULE", "A_RULE", "B_RULE"]);
         assert_eq!((rows[0].count, rows[0].production), (3, 1));
 
