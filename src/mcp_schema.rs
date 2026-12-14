@@ -240,6 +240,12 @@ pub(crate) fn tools_list() -> JsonValue {
                     ),
                     ("fail_fast", prop_bool("Stop on first failing gate step")),
                     (
+                        "timeout_secs",
+                        prop_num(
+                            "Timeout per gate step in seconds (default 120, or the project's gate_timeout_secs)",
+                        ),
+                    ),
+                    (
                         "verify_unsafe",
                         prop_bool("Run anneal/kani/careful/miri when unsafe code is present"),
                     ),

@@ -37,13 +37,14 @@ impl PartialEq<&str> for GateStatus {
 }
 
 #[derive(Debug, Clone, Default)]
-struct GateOverrides {
+pub(crate) struct GateOverrides {
     fmt_args: Option<Vec<String>>,
     clippy_args: Option<Vec<String>>,
     test_args: Option<Vec<String>>,
+    timeout_secs: Option<u64>,
 }
 
-fn load_gate_overrides(cwd: &Path) -> GateOverrides {
+pub(crate) fn load_gate_overrides(cwd: &Path) -> GateOverrides {
     let Ok(raw) = fs::read_to_string(cwd.join(".ohmyrust").join("project.json")) else {
         return GateOverrides::default();
     };
@@ -62,12 +63,43 @@ fn load_gate_overrides(cwd: &Path) -> GateOverrides {
             .collect();
         if items.is_empty() { None } else { Some(items) }
     };
+    // A gate_timeout_secs of 0 or a non-integer is ignored, as an absent key is:
+    // the gate keeps its built-in default rather than failing before it runs.
+    let timeout_secs = obj
+        .get("gate_timeout_secs")
+        .and_then(|v| match v {
+            JsonValue::Integer(n) => u64::try_from(*n).ok(),
+            JsonValue::Number(n) => {
+                if n.is_finite() && n.fract() == 0.0 && *n >= 1.0 {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "verified finite non-negative integer via is_finite, fract() == 0.0, and >= 1.0"
+                    )]
+                    Some(*n as u64)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
+        .filter(|secs| *secs >= 1);
     GateOverrides {
         fmt_args: read_str_list("fmt_args"),
         clippy_args: read_str_list("clippy_args"),
         test_args: read_str_list("test_args"),
+        timeout_secs,
     }
 }
+
+/// The gate timeout in seconds: the CLI or MCP value when one is given,
+/// else `.ohmyrust/project.json`'s `gate_timeout_secs`, else 120.
+pub(crate) fn effective_timeout_secs(cli: Option<u64>, overrides: &GateOverrides) -> u64 {
+    cli.or(overrides.timeout_secs)
+        .unwrap_or(DEFAULT_GATE_TIMEOUT_SECS)
+}
+
+const DEFAULT_GATE_TIMEOUT_SECS: u64 = 120;
 
 #[derive(Debug, Clone, Default)]
 pub struct GateOptions {
@@ -587,7 +619,7 @@ pub fn run_cli(args: &[String]) -> i32 {
     let mut cwd = resolve_cwd(None);
     let mut mode = OutputMode::Human;
     let mut strict = StrictMode::Normal;
-    let mut timeout_secs = 120_u64;
+    let mut timeout_secs: Option<u64> = None;
     let mut skip = Vec::new();
     let mut fail_fast = false;
     let mut verify_unsafe = false;
@@ -642,7 +674,7 @@ pub fn run_cli(args: &[String]) -> i32 {
                         cli_err = Some("--timeout must be greater than 0".to_owned());
                         break;
                     }
-                    timeout_secs = sec;
+                    timeout_secs = Some(sec);
                     continue;
                 }
                 Ok(None) => {}
@@ -700,6 +732,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         return 2;
     }
 
+    let timeout_secs = effective_timeout_secs(timeout_secs, &load_gate_overrides(&cwd));
     let report = run_gate(&GateOptions {
         cwd,
         strict,

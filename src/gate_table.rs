@@ -157,4 +157,68 @@ mod tests {
         assert!(table.contains("Total"));
         assert!(table.contains("57ms"));
     }
+
+    fn project_with(raw: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ohmyrust-gate-timeout-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".ohmyrust")).expect("create .ohmyrust");
+        std::fs::write(dir.join(".ohmyrust").join("project.json"), raw)
+            .expect("write project.json");
+        dir
+    }
+
+    #[test]
+    fn reads_gate_timeout_secs_from_project_json() {
+        let dir = project_with(r#"{"gate_timeout_secs": 300}"#);
+        assert_eq!(
+            Some(300),
+            super::super::load_gate_overrides(&dir).timeout_secs
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ignores_a_zero_or_negative_or_non_integer_gate_timeout() {
+        for raw in [
+            r#"{"gate_timeout_secs": 0}"#,
+            r#"{"gate_timeout_secs": -5}"#,
+            r#"{"gate_timeout_secs": "300"}"#,
+        ] {
+            let dir = project_with(raw);
+            assert_eq!(
+                None,
+                super::super::load_gate_overrides(&dir).timeout_secs,
+                "{raw}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn cli_timeout_beats_the_project_default() {
+        let dir = project_with(r#"{"gate_timeout_secs": 300}"#);
+        let overrides = super::super::load_gate_overrides(&dir);
+        assert_eq!(300, super::super::effective_timeout_secs(None, &overrides));
+        assert_eq!(
+            45,
+            super::super::effective_timeout_secs(Some(45), &overrides)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_project_file_the_default_is_120() {
+        let dir = std::env::temp_dir().join(format!("ohmyrust-gate-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+        assert_eq!(
+            120,
+            super::super::effective_timeout_secs(None, &super::super::load_gate_overrides(&dir))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -10,7 +10,7 @@ use crate::deps::{DepsOptions, analyze_deps_with_options};
 use crate::doctor::run_doctor;
 use crate::fix::{FixOptions, OverflowChecksMode, PinGitMode, run_fix_with_options};
 use crate::fs_util::resolve_cwd;
-use crate::gate::{GateOptions, run_gate};
+use crate::gate::{GateOptions, effective_timeout_secs, load_gate_overrides, run_gate};
 use crate::improve::{ImproveMode, ImproveOptions, run_improve};
 use crate::init::{HooksMode, InitOptions, plan_init};
 use crate::investigate::{DEFAULT_CONTEXT, InvestigationOptions, ScopeFilter, run_investigate};
@@ -249,10 +249,22 @@ fn execute_tool(name: &str, args: &BTreeMap<String, JsonValue>) -> Result<JsonVa
             } else {
                 None
             };
+            let cli_timeout = arg_f64(args, "timeout_secs")
+                .filter(|secs| secs.is_finite() && *secs >= 1.0)
+                .map(|secs| {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "timeout_secs is checked finite and >= 1.0"
+                    )]
+                    {
+                        secs as u64
+                    }
+                });
             run_gate(&GateOptions {
-                cwd,
+                cwd: cwd.clone(),
                 strict,
-                timeout_secs: 120,
+                timeout_secs: effective_timeout_secs(cli_timeout, &load_gate_overrides(&cwd)),
                 skip: arg_str_list(args, "skip"),
                 fail_fast: arg_bool(args, "fail_fast").unwrap_or(false),
                 verify_unsafe: arg_bool(args, "verify_unsafe").unwrap_or(false),
