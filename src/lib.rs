@@ -38,7 +38,7 @@ pub fn help_text() -> &'static str {
     "ohmyrust — Rust AI-agent CLI toolkit (pure Rust, zero dependencies)\n\n\
      Usage: ohmyrust <command> [options]\n\n\
      Commands:\n  \
-       install [--project [dir]] [--target <name>] [--all] [--mcp]  Install skill bundle (+ optional MCP)\n  \
+       install [--project [dir]] [--target <name>] [--all] [--mcp] [--verify]  Install skill bundle (+ optional MCP)\n  \
        new <cli|lib|service|workspace|rune-gui|gpui|iced|egui> <name> [--linker mold] [--ci github]  Scaffold project\n  \
        doctor [--cwd <dir>] [--json]                         Audit toolchain, wrappers, and Cargo.toml\n  \
        init [--cwd <dir>] [--apply] [--linker mold] [--hooks] Scaffold clippy.toml, [lints], deny.toml, CI, hooks\n  \
