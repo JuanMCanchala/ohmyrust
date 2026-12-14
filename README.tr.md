@@ -16,7 +16,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/deps-0-161614" alt="Sıfır bağımlılık">
   <img src="https://img.shields.io/badge/pure-Rust-d9532f" alt="Saf Rust">
-  <img src="https://img.shields.io/badge/audit%20rules-24-161614" alt="24 denetim kuralı">
+  <img src="https://img.shields.io/badge/audit%20rules-25-161614" alt="25 denetim kuralı">
   <img src="https://img.shields.io/badge/references-7-d9532f" alt="7 referans rehberi">
   <img src="https://img.shields.io/badge/agents-6%20supported-161614" alt="6 ajan desteği">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d9532f" alt="MIT lisansı"></a>
@@ -141,7 +141,7 @@ ohmyrust init --cwd /path/to/rust-project --apply --linker mold --ci github
 
 [`clippy.toml`](skills/ohmyrust/assets/clippy.toml), [`deny.toml`](skills/ohmyrust/assets/deny.toml), [`justfile`](skills/ohmyrust/assets/justfile), `Cargo.toml` içine `[lints]` / `[workspace.lints]` ([`lints.toml`](skills/ohmyrust/assets/lints.toml)), isteğe bağlı `.github/workflows/ci.yml` ([`ci.yml`](skills/ohmyrust/assets/ci.yml)), `.cargo/config.toml` (`mold` veya `lld`) ve `.ohmyrust/project.json` ekler.
 
-### 4. `audit`, `waive` ve `fix` — Sıfır Derlemeli 24 Kurallı Statik Tarama ve Otomatik Düzeltme
+### 4. `audit`, `waive` ve `fix` — Sıfır Derlemeli 25 Kurallı Statik Tarama ve Otomatik Düzeltme
 
 ```bash
 ohmyrust audit --cwd /path/to/rust-project --exclude generated --json

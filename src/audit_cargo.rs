@@ -176,6 +176,11 @@ pub const RULES: &[RuleDef] = &[
         severity: Severity::Warn,
         summary: "overflow-checks = false in Cargo.toml profile disables integer overflow checks",
     },
+    RuleDef {
+        id: "PROCESS_EXIT_IN_LIB",
+        severity: Severity::Error,
+        summary: "std::process::exit in library code; return an error or ExitCode to the caller",
+    },
 ];
 
 pub(crate) fn audit_cargo_tomls(cwd: &Path, exclude: &[String]) -> Vec<Finding> {
