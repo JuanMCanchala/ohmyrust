@@ -34,6 +34,8 @@ fn classify_extension(ext: &str) -> Option<&'static str> {
         "go" => Some("go"),
         "c" | "h" => Some("c"),
         "cpp" | "cc" | "cxx" | "hpp" => Some("cpp"),
+        "swift" => Some("swift"),
+        "kt" | "kts" => Some("kotlin"),
         _ => None,
     }
 }
@@ -109,19 +111,99 @@ fn has_toml_dep(cargo_toml: &str, crate_name: &str) -> bool {
     })
 }
 
+fn scan_bridge_markers(dir: &Path, found_cgo: &mut bool, found_swift_ffi: &mut bool, found_kotlin_jni: &mut bool) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if matches!(
+            name_str.as_ref(),
+            "target" | ".git" | "node_modules" | ".venv" | "venv" | "dist" | "build" | "__pycache__"
+        ) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            scan_bridge_markers(&path, found_cgo, found_swift_ffi, found_kotlin_jni);
+        } else if meta.is_file() {
+            if name_str.ends_with("-Bridging-Header.h") || name_str == "module.modulemap" {
+                *found_swift_ffi = true;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext == "go" && !*found_cgo {
+                if let Ok(content) = fs::read_to_string(&path)
+                    && (content.contains("import \"C\"") || content.contains("#cgo"))
+                {
+                    *found_cgo = true;
+                }
+            } else if ext == "swift" && !*found_swift_ffi {
+                if let Ok(content) = fs::read_to_string(&path)
+                    && (content.contains("@_silgen_name")
+                        || content.contains("import Foundation") && content.contains("UnsafePointer"))
+                {
+                    *found_swift_ffi = true;
+                }
+            } else if (ext == "kt" || ext == "kts") && !*found_kotlin_jni {
+                if let Ok(content) = fs::read_to_string(&path)
+                    && (content.contains("external fun ") || content.contains("System.loadLibrary("))
+                {
+                    *found_kotlin_jni = true;
+                }
+            }
+        }
+    }
+}
+
+fn push_unique(bridges: &mut Vec<String>, name: &str) {
+    if !bridges.iter().any(|b| b == name) {
+        bridges.push(name.to_owned());
+    }
+}
+
 fn detect_bridges(cwd: &Path) -> Vec<String> {
     let mut bridges = Vec::new();
     let cargo_toml = fs::read_to_string(cwd.join("Cargo.toml")).unwrap_or_default();
-    for crate_name in ["pyo3", "napi", "wasm-bindgen", "cxx", "bindgen", "libc"] {
+    for crate_name in [
+        "pyo3",
+        "napi",
+        "wasm-bindgen",
+        "cxx",
+        "bindgen",
+        "libc",
+        "uniffi",
+        "swift-bridge",
+        "jni",
+    ] {
         if has_toml_dep(&cargo_toml, crate_name) {
-            bridges.push(crate_name.to_owned());
+            push_unique(&mut bridges, crate_name);
         }
     }
     if cwd.join("pyproject.toml").exists() {
         let pyproj = fs::read_to_string(cwd.join("pyproject.toml")).unwrap_or_default();
         if pyproj.contains("maturin") && !bridges.iter().any(|b| b == "pyo3") {
-            bridges.push("maturin".to_owned());
+            push_unique(&mut bridges, "maturin");
         }
+    }
+    let mut found_cgo = false;
+    let mut found_swift_ffi = false;
+    let mut found_kotlin_jni = false;
+    scan_bridge_markers(cwd, &mut found_cgo, &mut found_swift_ffi, &mut found_kotlin_jni);
+    if found_cgo {
+        push_unique(&mut bridges, "cgo");
+    }
+    if found_swift_ffi && !bridges.iter().any(|b| b == "swift-bridge") {
+        push_unique(&mut bridges, "swift-ffi");
+    }
+    if found_kotlin_jni && !bridges.iter().any(|b| b == "jni") {
+        push_unique(&mut bridges, "kotlin-jni");
     }
     bridges
 }
@@ -323,5 +405,47 @@ mod tests {
         let toml = "[dependencies]\nwasm-bindgen = \"0.2\"\n# bindgen = \"0.69\"\n";
         assert!(has_toml_dep(toml, "wasm-bindgen"));
         assert!(!has_toml_dep(toml, "bindgen"));
+    }
+
+    #[test]
+    fn detect_bridges_finds_cgo_swift_and_kotlin_mobile_bridges() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("ohmyrust-port-bridges-{nanos}"));
+        fs::create_dir_all(dir.join("mobile")).expect("create temp dir");
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"bridge-demo\"\nversion = \"0.1.0\"\n[dependencies]\nuniffi = \"0.28\"\n",
+        )
+        .expect("write Cargo.toml");
+        fs::write(
+            dir.join("main.go"),
+            "package main\n// #cgo LDFLAGS: -ldemo\nimport \"C\"\nfunc main() {}\n",
+        )
+        .expect("write main.go");
+        fs::write(
+            dir.join("mobile").join("Bridge.kt"),
+            "class Bridge { external fun compute(): Int }\n",
+        )
+        .expect("write Bridge.kt");
+        fs::write(
+            dir.join("mobile").join("App-Bridging-Header.h"),
+            "int compute(void);\n",
+        )
+        .expect("write bridging header");
+
+        let report = analyze_port(Some(&dir));
+        assert!(report.detected_bridges.iter().any(|b| b == "uniffi"));
+        assert!(report.detected_bridges.iter().any(|b| b == "cgo"));
+        assert!(report.detected_bridges.iter().any(|b| b == "swift-ffi"));
+        assert!(report.detected_bridges.iter().any(|b| b == "kotlin-jni"));
+        assert!(report.languages.contains_key("go"));
+        assert!(report.languages.contains_key("kotlin"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
