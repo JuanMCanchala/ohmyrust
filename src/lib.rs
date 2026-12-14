@@ -41,7 +41,7 @@ pub fn help_text() -> &'static str {
        install [--project [dir]] [--target <name>] [--all] [--mcp] [--verify]  Install skill bundle (+ optional MCP)\n  \
        new <cli|lib|service|workspace|rune-gui|gpui|iced|egui> <name> [--linker mold] [--ci github]  Scaffold project\n  \
        doctor [--cwd <dir>] [--json]                         Audit toolchain, wrappers, and Cargo.toml\n  \
-       init [--cwd <dir>] [--apply] [--linker mold] [--hooks] Scaffold clippy.toml, [lints], deny.toml, CI, hooks\n  \
+       init [--cwd <dir>] [--apply | --check] [--linker mold] [--hooks] Scaffold clippy.toml, [lints], deny.toml, CI, hooks\n  \
        audit [--cwd <dir>] [--changed] [--strict] [--format sarif|github] Zero-compile 24-rule static scan\n  \
        investigate [--cwd DIR] [--rule R] [--finding ID] [--scope production|all] [--context N] [--save] [--json] Examine audit evidence\n  \
        prescribe [--cwd DIR] [--case ID] [--severity error|warn] [--scope production|test|bench|example|build-script] [--diagnoses FILE.json] [--format human|json|markdown] [--json] Rank case-specific prescriptions\n  \
