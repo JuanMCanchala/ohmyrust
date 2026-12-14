@@ -14,10 +14,12 @@ pub(crate) fn strip_with_comment_boundaries(
     let mut result = Vec::with_capacity(lines.len());
     let mut block_depth: usize = 0;
     let mut in_string = false;
-    let mut string_escape = false;
     let mut raw_hashes: Option<usize> = None;
 
     for line in lines {
+        // A trailing `\` in a Rust string literal escapes the newline already stripped by `lines()`,
+        // never the first byte of the following line.
+        let mut string_escape = false;
         let bytes = line.as_bytes();
         let mut out = String::with_capacity(line.len());
         let mut i = 0;
@@ -262,5 +264,16 @@ mod tests {
         assert!(!has_method_call("foo.unwrap_or(0)", "unwrap"));
         assert!(has_macro_call("panic![\"boom\"]", "panic"));
         assert!(!has_macro_call("my_panic!()", "panic"));
+    }
+
+    #[test]
+    fn string_line_continuation_does_not_leak_escape_into_next_line() {
+        let closed_next = [r#"let s = "hello \"#, r#"";"#, r"let x = opt.unwrap();"];
+        let stripped = strip_comments_and_strings(&closed_next);
+        assert_eq!(stripped[2], "let x = opt.unwrap();");
+
+        let escaped_quote_next = [r#"let s = "hello \"#, r#"\"opt.unwrap()\"";"#];
+        let stripped = strip_comments_and_strings(&escaped_quote_next);
+        assert!(!has_method_call(&stripped[1], "unwrap"));
     }
 }
