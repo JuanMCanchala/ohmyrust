@@ -87,11 +87,7 @@ pub fn verify_skill_bundle(dest: &Path) -> Result<(), Vec<String>> {
             Err(e) => diffs.push(format!("unreadable: {rel} ({e})")),
         }
     }
-    if diffs.is_empty() {
-        Ok(())
-    } else {
-        Err(diffs)
-    }
+    if diffs.is_empty() { Ok(()) } else { Err(diffs) }
 }
 
 fn report_verify(label: &str, dest: &Path) -> bool {
