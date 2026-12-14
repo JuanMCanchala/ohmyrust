@@ -67,6 +67,11 @@ pub const RULES: &[RuleDef] = &[
         summary: "unsafe block/fn missing preceding // SAFETY: comment",
     },
     RuleDef {
+        id: "MISSING_SAFETY_DOC",
+        severity: Severity::Warn,
+        summary: "pub unsafe fn missing a # Safety section in its doc comment",
+    },
+    RuleDef {
         id: "ALLOW_WITHOUT_REASON",
         severity: Severity::Warn,
         summary: "#[allow(...)] without reason = \"...\"",

@@ -12,9 +12,11 @@ use crate::audit_cargo::{
 };
 use crate::audit_rules::{
     collect_attribute_span, collect_multiline_span, has_box_dyn_error_pub_api, has_raw_bool_param,
-    has_unsafe_item, is_silent_error_drop, process_exit_in_lib_finding,
+    has_safety_doc_heading, has_unsafe_item, is_pub_unsafe_fn, is_silent_error_drop,
+    process_exit_in_lib_finding,
 };
-use crate::audit_scope::{Scope, classify_path};
+pub(crate) use crate::audit_scope::normalize_rel;
+use crate::audit_scope::{Scope, classify_path, compute_normalized_score};
 use crate::audit_strip::{
     contains_word, count_clone_calls, has_hardcoded_secret, has_macro_call, has_method_call,
     strip_with_comment_boundaries,
@@ -108,13 +110,6 @@ pub struct AuditReport {
     pub findings_by_scope: BTreeMap<String, usize>,
     pub density_per_kloc: f64,
     pub findings: Vec<Finding>,
-}
-
-pub(crate) fn normalize_rel(root: &Path, full: &Path) -> String {
-    full.strip_prefix(root)
-        .unwrap_or(full)
-        .to_string_lossy()
-        .replace('\\', "/")
 }
 
 fn is_excluded(rel_path: &str, prefixes: &[String]) -> bool {
@@ -349,7 +344,11 @@ fn audit_lines(lines: &[&str], rel_path: &str) -> (Vec<Finding>, usize) {
         }
 
         if has_unsafe_item(code) {
-            let mut has_safety = raw_line.contains("SAFETY:");
+            // A `# Safety` rustdoc section documents a pub unsafe fn's
+            // caller obligations, so it also satisfies this rule.
+            let mut has_safety_comment = raw_line.contains("SAFETY:");
+            let mut has_safety = has_safety_comment
+                || (is_pub_unsafe_fn(code) && has_safety_doc_heading(lines, idx));
             let mut back = idx;
             while !has_safety && back > 0 {
                 back -= 1;
@@ -360,6 +359,7 @@ fn audit_lines(lines: &[&str], rel_path: &str) -> (Vec<Finding>, usize) {
                     || prev.ends_with("*/");
                 if is_comment_line && prev.contains("SAFETY:") {
                     has_safety = true;
+                    has_safety_comment = true;
                     break;
                 }
                 if !(prev.is_empty() || is_comment_line || prev.starts_with("#[")) {
@@ -375,11 +375,29 @@ fn audit_lines(lines: &[&str], rel_path: &str) -> (Vec<Finding>, usize) {
                     scope: finding_scope,
                     message: "unsafe block/fn missing preceding // SAFETY: comment.".to_owned(),
                 });
-            } else if let (Some(weak_finding), _) =
-                inspect_safety_comment(lines, idx, rel_path, line_num, finding_scope)
+            } else if has_safety_comment
+                && let (Some(weak_finding), _) =
+                    inspect_safety_comment(lines, idx, rel_path, line_num, finding_scope)
             {
                 findings.push(weak_finding);
             }
+        }
+
+        // Callers of a pub unsafe fn need its soundness obligations in
+        // rustdoc, not only in a // SAFETY: comment at the definition.
+        // Test scope (tests/ and #[cfg(test)]) is exempt.
+        if finding_scope.is_production_code()
+            && is_pub_unsafe_fn(code)
+            && !has_safety_doc_heading(lines, idx)
+        {
+            findings.push(Finding {
+                rule: "MISSING_SAFETY_DOC".to_owned(),
+                severity: Severity::Warn,
+                file: rel_path.to_owned(),
+                line: line_num,
+                scope: finding_scope,
+                message: "pub unsafe fn missing a # Safety section in its doc comment; state the caller obligations.".to_owned(),
+            });
         }
 
         let is_allow_attribute =
@@ -770,30 +788,4 @@ pub fn run_audit(opts: &AuditOptions) -> AuditReport {
         density_per_kloc,
         findings,
     }
-}
-
-/// Compute a 0-100 size-normalized score from severity-weighted production finding density.
-/// Uses a 1,000-line floor so small repos match the raw `score` scale while large workspaces
-/// with low finding density do not bottom out at 0.
-pub(crate) fn compute_normalized_score(
-    prod_errors: usize,
-    prod_warnings: usize,
-    production_lines_scanned: usize,
-    raw_score: u32,
-) -> u32 {
-    if production_lines_scanned == 0 {
-        return raw_score;
-    }
-    let weighted = prod_errors
-        .saturating_mul(15)
-        .saturating_add(prod_warnings.saturating_mul(5));
-    if weighted == 0 {
-        return 100;
-    }
-    let effective_lines = u128::try_from(production_lines_scanned.max(1000)).unwrap_or(1000);
-    let numerator = u128::try_from(weighted)
-        .unwrap_or(u128::MAX)
-        .saturating_mul(1000);
-    let penalty = numerator.div_ceil(effective_lines).min(100);
-    100_u32.saturating_sub(u32::try_from(penalty).unwrap_or(100))
 }

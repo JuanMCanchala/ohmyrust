@@ -76,6 +76,39 @@ pub fn classify_path(rel_path: &str) -> Scope {
     Scope::Production
 }
 
+pub(crate) fn normalize_rel(root: &std::path::Path, full: &std::path::Path) -> String {
+    full.strip_prefix(root)
+        .unwrap_or(full)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Compute a 0-100 size-normalized score from severity-weighted production finding density.
+/// Uses a 1,000-line floor so small repos match the raw `score` scale while large workspaces
+/// with low finding density do not bottom out at 0.
+pub(crate) fn compute_normalized_score(
+    prod_errors: usize,
+    prod_warnings: usize,
+    production_lines_scanned: usize,
+    raw_score: u32,
+) -> u32 {
+    if production_lines_scanned == 0 {
+        return raw_score;
+    }
+    let weighted = prod_errors
+        .saturating_mul(15)
+        .saturating_add(prod_warnings.saturating_mul(5));
+    if weighted == 0 {
+        return 100;
+    }
+    let effective_lines = u128::try_from(production_lines_scanned.max(1000)).unwrap_or(1000);
+    let numerator = u128::try_from(weighted)
+        .unwrap_or(u128::MAX)
+        .saturating_mul(1000);
+    let penalty = numerator.div_ceil(effective_lines).min(100);
+    100_u32.saturating_sub(u32::try_from(penalty).unwrap_or(100))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Scope, classify_path};
