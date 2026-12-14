@@ -164,7 +164,7 @@ fn top_level_parents(
     parents: &[BTreeSet<usize>],
     packages: &[LockPackage],
 ) -> Vec<String> {
-    let mut roots: BTreeSet<String> = BTreeSet::new();
+    let mut roots: BTreeSet<&str> = BTreeSet::new();
     let mut visited: BTreeSet<usize> = BTreeSet::new();
     let mut stack: Vec<usize> = starts.to_vec();
     while let Some(idx) = stack.pop() {
@@ -172,7 +172,7 @@ fn top_level_parents(
             continue;
         }
         if parents[idx].is_empty() {
-            roots.insert(packages[idx].name.clone());
+            roots.insert(packages[idx].name.as_str());
         } else {
             stack.extend(parents[idx].iter().copied());
         }
@@ -180,16 +180,16 @@ fn top_level_parents(
     if roots.is_empty() {
         for &start in starts {
             for &parent in &parents[start] {
-                roots.insert(packages[parent].name.clone());
+                roots.insert(packages[parent].name.as_str());
             }
         }
     }
     if roots.is_empty() {
         for &start in starts {
-            roots.insert(packages[start].name.clone());
+            roots.insert(packages[start].name.as_str());
         }
     }
-    roots.into_iter().collect()
+    roots.into_iter().map(str::to_owned).collect()
 }
 
 fn duplicates_from_packages(packages: &[LockPackage]) -> Vec<DuplicateCrate> {
