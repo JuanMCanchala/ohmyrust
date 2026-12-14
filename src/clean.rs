@@ -147,7 +147,17 @@ fn collect_targeted_dirs(target_dir: &Path, opts: &CleanOptions) -> Vec<PathBuf>
             dirs.retain(|d| is_older_than(d, cutoff));
         }
     }
-    dirs
+    let mut collapsed: Vec<PathBuf> = Vec::with_capacity(dirs.len());
+    for dir in dirs {
+        if collapsed
+            .last()
+            .is_some_and(|parent| dir.starts_with(parent))
+        {
+            continue;
+        }
+        collapsed.push(dir);
+    }
+    collapsed
 }
 
 pub fn run_clean(cwd_opt: Option<&Path>, apply: ApplyMode, min_mb: f64) -> CleanReport {
@@ -483,11 +493,54 @@ pub fn run_cli(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::bytes_to_mb;
+    use super::{ApplyMode, CleanOptions, bytes_to_mb, run_clean_with_options};
 
     #[test]
     fn bytes_to_mb_rounds_to_two_decimals() {
         assert_eq!(bytes_to_mb(1_048_576), 1.0);
         assert_eq!(bytes_to_mb(524_288), 0.5);
+    }
+
+    #[test]
+    fn clean_release_collapses_nested_incremental_dir() {
+        let unique = format!(
+            "ohmyrust-clean-nested-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let root = std::env::temp_dir().join(unique);
+        let inc_dir = root.join("target/release/incremental/session");
+        assert!(std::fs::create_dir_all(&inc_dir).is_ok());
+        assert!(std::fs::write(inc_dir.join("dummy.bin"), vec![0u8; 262_144]).is_ok());
+
+        let dry = run_clean_with_options(&CleanOptions {
+            cwd: Some(root.clone()),
+            apply: ApplyMode::DryRun,
+            release: true,
+            ..CleanOptions::default()
+        });
+        assert_eq!(dry.status, "ok");
+        assert_eq!(dry.exit_code, 0);
+        assert_eq!(dry.pruned_paths.len(), 1);
+        assert!(
+            dry.action_result
+                .as_ref()
+                .is_some_and(|r| r.output.contains("~0.25 MB"))
+        );
+
+        let applied = run_clean_with_options(&CleanOptions {
+            cwd: Some(root.clone()),
+            apply: ApplyMode::Apply,
+            release: true,
+            ..CleanOptions::default()
+        });
+        assert_eq!(applied.status, "ok");
+        assert_eq!(applied.exit_code, 0);
+        assert!(applied.applied);
+        assert!(!root.join("target/release").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
