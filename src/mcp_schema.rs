@@ -204,6 +204,10 @@ pub(crate) fn tools_list() -> JsonValue {
                     ("rule", prop_str("Rule ID to waive (e.g. CLONE_DENSITY)")),
                     ("reason", prop_str("Justification for the waiver")),
                     ("file", prop_str("Optional relative file path")),
+                    (
+                        "expires",
+                        prop_str("Optional expiry deadline as YYYY-MM-DD"),
+                    ),
                 ],
                 vec!["rule", "reason"],
             ),

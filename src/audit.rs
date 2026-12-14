@@ -81,6 +81,9 @@ pub struct Waiver {
     pub rule: String,
     pub reason: String,
     pub file: Option<String>,
+    /// Optional `YYYY-MM-DD` deadline; the waiver stays active through
+    /// that date (UTC) and is inactive from the following day.
+    pub expires: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +108,7 @@ pub struct AuditReport {
     pub errors: usize,
     pub warnings: usize,
     pub waived_count: usize,
+    pub expired_waiver_count: usize,
     pub findings_by_scope: BTreeMap<String, usize>,
     pub density_per_kloc: f64,
     pub findings: Vec<Finding>,
@@ -669,7 +673,7 @@ pub fn run_audit(opts: &AuditOptions) -> AuditReport {
         }
     }
 
-    let (waivers, project_waiver_findings) = load_waivers_with_findings(&cwd);
+    let (waivers, project_waiver_findings, expired_waiver_count) = load_waivers_with_findings(&cwd);
     raw_findings.extend(project_waiver_findings);
     if let Some(ref changed) = changed_filter {
         raw_findings.retain(|f| changed.iter().any(|c| c == &f.file));
@@ -760,6 +764,7 @@ pub fn run_audit(opts: &AuditOptions) -> AuditReport {
         errors,
         warnings,
         waived_count,
+        expired_waiver_count,
         findings_by_scope,
         density_per_kloc,
         findings,

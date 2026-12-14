@@ -4,7 +4,9 @@ use std::path::Path;
 use crate::audit::RULES;
 use crate::audit_anti_cheat::is_trivial_reason;
 use crate::cli::{ArgCursor, OutputMode, required_value};
-use crate::fs_util::{atomic_write, ensure_gitignore_entry, iso8601_now, resolve_cwd};
+use crate::fs_util::{
+    atomic_write, ensure_gitignore_entry, is_valid_yyyy_mm_dd, iso8601_now, resolve_cwd,
+};
 use crate::json::{JsonValue, parse_json};
 
 pub fn add_waiver(
@@ -13,6 +15,27 @@ pub fn add_waiver(
     reason: &str,
     file: Option<&str>,
 ) -> Result<JsonValue, String> {
+    add_waiver_with_expires(cwd, rule, reason, file, None)
+}
+
+/// Like [`add_waiver`], with an optional `YYYY-MM-DD` expiry deadline
+/// persisted as `"expires"` in `.ohmyrust/project.json`. The waiver
+/// stays active through that date (UTC); audit treats it as inactive
+/// afterwards.
+pub fn add_waiver_with_expires(
+    cwd: &Path,
+    rule: &str,
+    reason: &str,
+    file: Option<&str>,
+    expires: Option<&str>,
+) -> Result<JsonValue, String> {
+    if let Some(date) = expires
+        && !is_valid_yyyy_mm_dd(date)
+    {
+        return Err(format!(
+            "Invalid --expires '{date}': expected a real calendar date as YYYY-MM-DD."
+        ));
+    }
     if !RULES.iter().any(|r| r.id == rule) {
         return Err(format!(
             "Unknown rule '{rule}'. Run `ohmyrust audit --list-rules`."
@@ -53,6 +76,9 @@ pub fn add_waiver(
         let normalized = f.trim().replace('\\', "/");
         let rel = normalized.trim_start_matches("./");
         waiver_pairs.push(("file", JsonValue::String(rel.to_owned())));
+    }
+    if let Some(date) = expires {
+        waiver_pairs.push(("expires", JsonValue::String(date.to_owned())));
     }
     let new_waiver = JsonValue::from_pairs(waiver_pairs);
 
@@ -184,13 +210,14 @@ pub fn run_cli(args: &[String]) -> i32 {
     let mut rule: Option<String> = None;
     let mut reason: Option<String> = None;
     let mut file: Option<String> = None;
+    let mut expires: Option<String> = None;
 
     let mut cur = ArgCursor::new(args);
     let mut cli_err: Option<String> = None;
     while let Some(arg) = cur.next_arg() {
         if arg == "-h" || arg == "--help" {
             println!(
-                "Usage: ohmyrust waive <RULE_ID> --reason \"...\" [--file <relpath>] [--cwd <dir>] [--json]\n       ohmyrust waive --list [--cwd <dir>] [--json]\n       ohmyrust waive --remove <RULE_ID> [--file <relpath>] [--cwd <dir>] [--json]"
+                "Usage: ohmyrust waive <RULE_ID> --reason \"...\" [--file <relpath>] [--expires YYYY-MM-DD] [--cwd <dir>] [--json]\n       ohmyrust waive --list [--cwd <dir>] [--json]\n       ohmyrust waive --remove <RULE_ID> [--file <relpath>] [--cwd <dir>] [--json]"
             );
             return 0;
         } else if arg == "--json" {
@@ -234,6 +261,17 @@ pub fn run_cli(args: &[String]) -> i32 {
             match required_value(&mut cur, arg, "--file") {
                 Ok(Some(val)) => {
                     file = Some(val.to_owned());
+                    continue;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    cli_err = Some(err);
+                    break;
+                }
+            }
+            match required_value(&mut cur, arg, "--expires") {
+                Ok(Some(val)) => {
+                    expires = Some(val.to_owned());
                     continue;
                 }
                 Ok(None) => {}
@@ -287,7 +325,12 @@ pub fn run_cli(args: &[String]) -> i32 {
                                         m.get("file").and_then(JsonValue::as_str).unwrap_or("*");
                                     let why =
                                         m.get("reason").and_then(JsonValue::as_str).unwrap_or("");
-                                    println!("  - {r} ({f}): {why}");
+                                    match m.get("expires").and_then(JsonValue::as_str) {
+                                        Some(date) => {
+                                            println!("  - {r} ({f}, expires {date}): {why}");
+                                        }
+                                        None => println!("  - {r} ({f}): {why}"),
+                                    }
                                 }
                             }
                         }
@@ -339,7 +382,7 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
 
     let Some(rule_id) = rule else {
-        let msg = "Usage: ohmyrust waive <RULE_ID> --reason \"...\" [--file <relpath>] [--cwd <dir>] [--json]";
+        let msg = "Usage: ohmyrust waive <RULE_ID> --reason \"...\" [--file <relpath>] [--expires YYYY-MM-DD] [--cwd <dir>] [--json]";
         match mode {
             OutputMode::Json => {
                 let err = JsonValue::from_pairs(vec![
@@ -354,11 +397,12 @@ pub fn run_cli(args: &[String]) -> i32 {
         return 2;
     };
 
-    match add_waiver(
+    match add_waiver_with_expires(
         &cwd,
         &rule_id,
         reason.as_deref().unwrap_or(""),
         file.as_deref(),
+        expires.as_deref(),
     ) {
         Ok(res) => {
             match mode {

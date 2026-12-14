@@ -5,6 +5,7 @@ use crate::audit::{Finding, MatchKind, RuleDef, Severity, Waiver, collect_files,
 use crate::audit_anti_cheat::is_trivial_reason;
 use crate::audit_scope::{Scope, classify_path};
 use crate::audit_strip::{contains_word, is_ident_byte};
+use crate::fs_util::{is_valid_yyyy_mm_dd, today_utc};
 use crate::json::{JsonValue, parse_json};
 use crate::toml_util::toml_bracket_delta;
 
@@ -411,10 +412,14 @@ pub(crate) fn load_waivers(cwd: &Path) -> Vec<Waiver> {
     load_waivers_with_findings(cwd).0
 }
 
-pub(crate) fn load_waivers_with_findings(cwd: &Path) -> (Vec<Waiver>, Vec<Finding>) {
+/// Returns active (non-expired) waivers, findings, and the number of
+/// expired waivers. Expired waivers never suppress findings; a waiver
+/// whose `expires` value is present but not a valid `YYYY-MM-DD` date
+/// is likewise treated as expired so it cannot suppress indefinitely.
+pub(crate) fn load_waivers_with_findings(cwd: &Path) -> (Vec<Waiver>, Vec<Finding>, usize) {
     let project_json = cwd.join(".ohmyrust").join("project.json");
     let Ok(raw) = fs::read_to_string(project_json) else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), 0);
     };
     let val = match parse_json(&raw) {
         Ok(v) => v,
@@ -431,18 +436,21 @@ pub(crate) fn load_waivers_with_findings(cwd: &Path) -> (Vec<Waiver>, Vec<Findin
                         "Malformed .ohmyrust/project.json ({err}); waivers could not be verified."
                     ),
                 }],
+                0,
             );
         }
     };
     let Some(obj) = val.as_object() else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), 0);
     };
     let Some(arr) = obj.get("waivers").and_then(JsonValue::as_array) else {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), 0);
     };
 
+    let today = today_utc();
     let mut waivers = Vec::new();
     let mut findings = Vec::new();
+    let mut expired_waiver_count = 0_usize;
     for item in arr {
         let Some(wobj) = item.as_object() else {
             continue;
@@ -471,13 +479,31 @@ pub(crate) fn load_waivers_with_findings(cwd: &Path) -> (Vec<Waiver>, Vec<Findin
             .get("file")
             .and_then(JsonValue::as_str)
             .map(|f| f.replace('\\', "/"));
+        // `expires` is optional for backward compatibility. Valid
+        // zero-padded dates compare correctly as strings; the waiver
+        // is active through its expiry date and expired after it.
+        let expires = match wobj.get("expires") {
+            None => None,
+            Some(JsonValue::String(date)) if is_valid_yyyy_mm_dd(date) => {
+                if date.as_str() < today.as_str() {
+                    expired_waiver_count += 1;
+                    continue;
+                }
+                Some(date.clone())
+            }
+            Some(_) => {
+                expired_waiver_count += 1;
+                continue;
+            }
+        };
         waivers.push(Waiver {
             rule: rule.to_owned(),
             reason: reason.to_owned(),
             file,
+            expires,
         });
     }
-    (waivers, findings)
+    (waivers, findings, expired_waiver_count)
 }
 
 pub(crate) fn is_waived(finding: &Finding, waivers: &[Waiver]) -> bool {

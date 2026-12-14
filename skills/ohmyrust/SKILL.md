@@ -28,7 +28,7 @@ Match the user's intent to a tool or command before editing Rust code:
 | `investigate` | `ohmyrust investigate --cwd <root> [--rule R] [--finding ID] [--scope production\|all] [--context N] [--save] --json` | Collecting stable case IDs, source evidence, scope, and diagnosis questions |
 | `prescribe` | `ohmyrust prescribe --cwd <root> [--case ID] [--severity error\|warn] [--scope production\|test\|bench\|example\|build-script] [--diagnoses FILE.json] --json` | Ranking rule-specific remedies, alternatives, and verification criteria |
 | `improve` | `ohmyrust improve --cwd <root> --case ID [--plan\|--apply\|--verify] [--gate] --json` | Previewing one case, applying an approved allowlisted edit, or verifying an approved patch |
-| `waive` | `ohmyrust waive <RULE_ID> --reason "..." [--file <path>] --cwd <root>` | Recording a justified rule waiver in `.ohmyrust/project.json` |
+| `waive` | `ohmyrust waive <RULE_ID> --reason "..." [--file <path>] [--expires YYYY-MM-DD] --cwd <root>` | Recording a justified rule waiver in `.ohmyrust/project.json` (expired waivers no longer suppress findings) |
 | `fix` | `ohmyrust fix --cwd <root> [--apply] [--resolve-wrapper kache] [--pin-git] [--json]` | Applying safe `init` configs, `cargo fmt`, `cargo clippy --fix`, `RUSTC_WRAPPER` resolution, git dep pinning, `#[allow]` reasons, and re-auditing |
 | `deps` | `ohmyrust deps --cwd <root> [--json]` | Parsing `Cargo.lock` for duplicate crate versions, `openssl-sys`, and offline `cargo audit` findings |
 | `timings` | `ohmyrust timings --cwd <root> [--run] [--json]` | Parsing `cargo build --timings` to aggregate slowest compiled crates |

@@ -271,9 +271,15 @@ pub fn build_receipt(
 
     let project_waivers = load_waivers(cwd)
         .into_iter()
-        .map(|w| match w.file {
-            Some(f) => format!("{} ({f}: {})", w.rule, w.reason),
-            None => format!("{} ({})", w.rule, w.reason),
+        .map(|w| {
+            let expiry = w
+                .expires
+                .as_deref()
+                .map_or_else(String::new, |date| format!(", expires {date}"));
+            match w.file {
+                Some(f) => format!("{} ({f}: {}{expiry})", w.rule, w.reason),
+                None => format!("{} ({}{expiry})", w.rule, w.reason),
+            }
         })
         .collect();
 

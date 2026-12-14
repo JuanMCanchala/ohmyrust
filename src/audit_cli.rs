@@ -77,6 +77,10 @@ impl AuditReport {
                 "waived_count",
                 JsonValue::Integer(i64::try_from(self.waived_count).unwrap_or(0)),
             ),
+            (
+                "expired_waiver_count",
+                JsonValue::Integer(i64::try_from(self.expired_waiver_count).unwrap_or(0)),
+            ),
             ("findings", JsonValue::Array(findings_json)),
         ])
     }
@@ -419,7 +423,7 @@ pub fn run_cli(args: &[String]) -> i32 {
                 .collect::<Vec<_>>()
                 .join(", ");
             if !write_stdout_line(&format!(
-                "ohmyrust audit — {} (score: {}/100, normalized: {}/100, {} files, {} lines, {} production lines, {} errors, {} warnings, density {:.1}/KLOC; scopes: {})",
+                "ohmyrust audit — {} (score: {}/100, normalized: {}/100, {} files, {} lines, {} production lines, {} errors, {} warnings, {} expired waivers, density {:.1}/KLOC; scopes: {})",
                 report.status.to_uppercase(),
                 report.score,
                 report.normalized_score,
@@ -428,6 +432,7 @@ pub fn run_cli(args: &[String]) -> i32 {
                 report.production_lines_scanned,
                 report.errors,
                 report.warnings,
+                report.expired_waiver_count,
                 report.density_per_kloc,
                 scope_summary
             )) {
