@@ -21,7 +21,7 @@ use crate::port::analyze_port;
 use crate::prescribe::{PrescriptionOptions, run_prescribe};
 use crate::scaffold::{ScaffoldOptions, scaffold_project};
 use crate::timings::{TimingsAction, TimingsOptions, analyze_timings_with_options};
-use crate::waive::add_waiver;
+use crate::waive::add_waiver_with_expires;
 
 fn json_rpc_result(id: JsonValue, result: JsonValue) -> JsonValue {
     JsonValue::from_pairs(vec![
@@ -216,7 +216,8 @@ fn execute_tool(name: &str, args: &BTreeMap<String, JsonValue>) -> Result<JsonVa
             let reason =
                 arg_str(args, "reason").ok_or_else(|| "Missing required 'reason'".to_owned())?;
             let file = arg_str(args, "file");
-            add_waiver(&cwd, &rule, &reason, file.as_deref())?
+            let expires = arg_str(args, "expires");
+            add_waiver_with_expires(&cwd, &rule, &reason, file.as_deref(), expires.as_deref())?
         }
         "ohmyrust_fix" => {
             let apply = if arg_bool(args, "apply").unwrap_or(false) {

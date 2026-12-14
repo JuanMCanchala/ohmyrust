@@ -137,6 +137,50 @@ pub fn iso8601_now() -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
+/// Current UTC calendar date as `YYYY-MM-DD`.
+pub fn today_utc() -> String {
+    iso8601_now().get(..10).unwrap_or_default().to_owned()
+}
+
+/// Strict `YYYY-MM-DD` validation (zero-padded, real calendar date,
+/// proleptic Gregorian leap years) with no external dependencies.
+pub fn is_valid_yyyy_mm_dd(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return false;
+    }
+    let parse = |range: std::ops::Range<usize>| -> u32 {
+        value
+            .get(range)
+            .and_then(|part| part.parse::<u32>().ok())
+            .unwrap_or(0)
+    };
+    let (year, month, day) = (parse(0..4), parse(5..7), parse(8..10));
+    if year == 0 || !(1..=12).contains(&month) || day == 0 {
+        return false;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+    };
+    day <= days_in_month
+}
+
 pub fn probe_command(cmd: &str, args: &[&str]) -> Option<String> {
     let res = run_command_with_timeout(cmd, args, None, Duration::from_secs(4));
     match res {
@@ -385,6 +429,28 @@ mod tests {
         ] {
             assert_eq!(normalize_path(Path::new(input)), PathBuf::from(expected));
         }
+    }
+
+    #[test]
+    fn yyyy_mm_dd_validation_is_strict() {
+        for valid in ["2026-12-14", "2024-02-29", "2000-02-29", "2999-12-31"] {
+            assert!(is_valid_yyyy_mm_dd(valid), "{valid}");
+        }
+        for invalid in [
+            "2023-02-29",
+            "1900-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-04-31",
+            "2026-1-01",
+            "2026/01/01",
+            "2026-01-01T00:00:00Z",
+            "0000-01-01",
+            "",
+        ] {
+            assert!(!is_valid_yyyy_mm_dd(invalid), "{invalid}");
+        }
+        assert!(is_valid_yyyy_mm_dd(&today_utc()));
     }
 
     #[cfg(unix)]

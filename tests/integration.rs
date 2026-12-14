@@ -3084,3 +3084,107 @@ fn audit_flags_pub_unsafe_fn_without_safety_doc() {
         unsafe_report.findings
     );
 }
+
+#[test]
+fn waive_expires_active_expired_and_backward_compatible() {
+    let tmp = TempGuard(temp_dir("waive-expires"));
+    fs::create_dir_all(tmp.0.join("src")).expect("mkdir src");
+    fs::write(
+        tmp.0.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    fs::write(
+        tmp.0.join("src/lib.rs"),
+        "pub fn f(x: Option<u8>) -> u8 { x.unwrap() }\n",
+    )
+    .expect("write lib.rs");
+    let audit = |dir: &PathBuf| {
+        run_audit(&AuditOptions {
+            cwd: dir.clone(),
+            strict: StrictMode::Normal,
+            exclude: Vec::new(),
+            rules_filter: vec!["PROD_UNWRAP".to_owned()],
+            changed_only: false,
+        })
+    };
+    let project_json = tmp.0.join(".ohmyrust/project.json");
+
+    // Active waiver via the CLI flag: persisted and suppresses.
+    let out = Command::new(env!("CARGO_BIN_EXE_ohmyrust"))
+        .args([
+            "waive",
+            "PROD_UNWRAP",
+            "--reason",
+            "Invariant enforced by validated caller constructor",
+            "--file",
+            "src/lib.rs",
+            "--expires",
+            "2999-12-31",
+            "--cwd",
+            &tmp.0.to_string_lossy(),
+            "--json",
+        ])
+        .output()
+        .expect("waive --expires");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let saved = fs::read_to_string(&project_json).expect("read project.json");
+    assert!(saved.contains("\"expires\": \"2999-12-31\""), "{saved}");
+    let active = audit(&tmp.0);
+    assert_eq!(active.findings.len(), 0);
+    assert_eq!(active.waived_count, 1);
+    assert_eq!(active.expired_waiver_count, 0);
+    assert!(
+        active
+            .to_json()
+            .to_compact_string()
+            .contains("\"expired_waiver_count\":0")
+    );
+
+    // Expired waiver: no longer suppresses and is surfaced in the report.
+    fs::write(&project_json, saved.replace("2999-12-31", "2000-01-01")).expect("expire waiver");
+    let expired = audit(&tmp.0);
+    assert_eq!(expired.findings.len(), 1);
+    assert_eq!(expired.waived_count, 0);
+    assert_eq!(expired.expired_waiver_count, 1);
+    assert!(
+        expired
+            .to_json()
+            .to_compact_string()
+            .contains("\"expired_waiver_count\":1")
+    );
+
+    // A malformed expires value must not suppress indefinitely either.
+    fs::write(
+        &project_json,
+        "{\"waivers\":[{\"rule\":\"PROD_UNWRAP\",\"reason\":\"Invariant enforced by validated caller\",\"file\":\"src/lib.rs\",\"expires\":\"not-a-date\"}]}\n",
+    )
+    .expect("write malformed expires");
+    let malformed = audit(&tmp.0);
+    assert_eq!(malformed.findings.len(), 1);
+    assert_eq!(malformed.expired_waiver_count, 1);
+
+    // Backward compatible: a waiver without expires still suppresses.
+    fs::write(
+        &project_json,
+        "{\"waivers\":[{\"rule\":\"PROD_UNWRAP\",\"reason\":\"Invariant enforced by validated caller\",\"file\":\"src/lib.rs\"}]}\n",
+    )
+    .expect("write legacy waiver");
+    let legacy = audit(&tmp.0);
+    assert_eq!(legacy.findings.len(), 0);
+    assert_eq!(legacy.waived_count, 1);
+    assert_eq!(legacy.expired_waiver_count, 0);
+
+    // Strict validation rejects non-calendar and non-padded dates.
+    for bad in ["2023-02-29", "2026-13-01", "2026-1-01", "tomorrow"] {
+        let err = ohmyrust::waive::add_waiver_with_expires(
+            &tmp.0,
+            "PROD_UNWRAP",
+            "Invariant enforced by validated caller constructor",
+            Some("src/lib.rs"),
+            Some(bad),
+        )
+        .expect_err("reject invalid expires");
+        assert!(err.contains("YYYY-MM-DD"), "{err}");
+    }
+}

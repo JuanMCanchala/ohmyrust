@@ -154,7 +154,7 @@ ohmyrust audit --rule PROD_UNWRAP,MUTEX_ACROSS_AWAIT --strict
 ohmyrust audit --summary
 ohmyrust audit --summary --json
 ohmyrust audit --list-rules --json
-ohmyrust waive PRINTLN_IN_LIB --reason "CLI-facing library helper" --file src/lib.rs
+ohmyrust waive PRINTLN_IN_LIB --reason "CLI-facing library helper" --file src/lib.rs --expires 2027-01-31
 ohmyrust fix --cwd /path/to/rust-project --apply --resolve-wrapper kache --pin-git
 ```
 
