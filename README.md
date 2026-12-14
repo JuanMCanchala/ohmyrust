@@ -192,11 +192,13 @@ Runs `audit`, `cargo fmt --check`, `cargo clippy --all-targets --all-features --
 ```bash
 ohmyrust deps --cwd /path/to/rust-project --json
 ohmyrust timings --cwd /path/to/rust-project --run --json
+ohmyrust timings --diff base.html head.html --max-regression-pct 10 --json
 ohmyrust mcp
 ```
 
 - `deps`: Parses `Cargo.lock` for duplicate crate versions.
 - `timings`: Parses `cargo build --timings` HTML to aggregate and list the slowest compiled crates (with duplicate-crate `cargo-hakari` hints).
+- `timings --diff` compares two saved Cargo timing reports and shows up to 15 slower and 15 faster crates. A crate missing from one build counts as zero seconds there. The optional limit applies to Cargo's total elapsed time. A 10% limit allows exactly 10% growth and exits with code 2 above it. With a zero baseline, any increase exceeds the limit.
 - `mcp`: Runs a zero-dependency stdio JSON-RPC 2.0 MCP server. Use `tools/list` to discover the available tools.
 
 ### 9. `investigate`, `prescribe` &amp; `improve` — Review an Audit Finding

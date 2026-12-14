@@ -2773,3 +2773,52 @@ fn audit_min_normalized_score_waive_list_remove_and_deps_fail_flags() {
     assert_eq!(ssl_fail.exit_code, 2);
     assert!(ssl_fail.has_openssl_sys);
 }
+
+#[test]
+fn timings_diff_compares_all_units_and_gates_on_elapsed_time() {
+    let dir = TempGuard(temp_dir("timings-diff"));
+    let common = (0..15)
+        .map(|i| format!(r#"{{"name":"crate{i}","duration":5}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    for (file, total, units) in [
+        (
+            "base",
+            "10.0",
+            r#"{"name":"a","duration":1},{"name":"a","duration":2},{"name":"b","duration":1}"#,
+        ),
+        (
+            "head",
+            "11.0",
+            r#"{"name":"a","duration":1},{"name":"c","duration":2}"#,
+        ),
+    ] {
+        fs::write(dir.0.join(file), format!(
+            "<td>Total time:</td><td>{total}s</td><script>const UNIT_DATA = [{common},{units}];</script>"
+        )).expect("write fixture");
+    }
+    let run = |args: &[&str]| {
+        Command::new(ohmyrust_bin())
+            .arg("timings")
+            .arg("--cwd")
+            .arg(&dir.0)
+            .args(["--diff", "base", "head"])
+            .args(args)
+            .output()
+            .expect("run timings diff")
+    };
+    let at_limit = run(&["--max-regression-pct", "10"]);
+    assert!(at_limit.status.success());
+    let text = String::from_utf8_lossy(&at_limit.stdout);
+    assert!(text.contains("c +2.00s"));
+    assert!(text.contains("a -2.00s\n  b -1.00s"));
+
+    let over = run(&["--json", "--max-regression-pct=9.9"]);
+    assert_eq!(over.status.code(), Some(2));
+    let json =
+        ohmyrust::json::parse_json(&String::from_utf8_lossy(&over.stdout)).expect("diff JSON");
+    let report = json.as_object().expect("object");
+    assert_eq!(report["status"].as_str(), Some("fail"));
+    assert_eq!(report["improved"].as_array().expect("improved").len(), 2);
+    assert_eq!(report["regressed"].as_array().expect("regressed").len(), 1);
+}

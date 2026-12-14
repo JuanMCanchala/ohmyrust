@@ -50,6 +50,7 @@ pub fn help_text() -> &'static str {
        fix [--cwd <dir>] [--apply] [--resolve-wrapper kache] [--pin-git]  Auto-fix configs, fmt, clippy, wrapper, git\n  \
        deps [--cwd <dir>] [--json]                           Inspect Cargo.lock for duplicates and advisories\n  \
        timings [--cwd <dir>] [--run] [--json]                Analyze cargo build --timings slowest crates\n  \
+       timings --diff <base.html> <head.html> [--max-regression-pct <N>] [--json]  Compare builds\n  \
        port [--cwd <dir>] [--json]                           Analyze non-Rust repo and recommend porting strategy\n  \
        clean [--cwd <dir>] [--apply] [--min-mb N]            Measure and compact ./target via cargo-gc/steward/fallback\n  \
        gate [--cwd <dir>] [--strict] [--fail-fast] [--skip s1,s2] [--verify-unsafe] [--receipt] Run verification gate + receipt\n  \
