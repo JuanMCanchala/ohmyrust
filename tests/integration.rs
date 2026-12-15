@@ -3188,3 +3188,52 @@ fn waive_expires_active_expired_and_backward_compatible() {
         assert!(err.contains("YYYY-MM-DD"), "{err}");
     }
 }
+
+#[test]
+fn timings_cli_reads_reports_from_cargos_configured_target_directory() {
+    for env_target in [true, false] {
+        let dir = TempGuard(temp_dir("timings-custom-target"));
+        fs::create_dir(dir.0.join("src")).expect("create source directory");
+        fs::write(dir.0.join("src/lib.rs"), "pub fn answer() -> u32 { 42 }\n")
+            .expect("write test crate");
+        fs::write(
+            dir.0.join("Cargo.toml"),
+            "[package]\nname = \"timings-custom-target\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .expect("write manifest");
+        if !env_target {
+            fs::create_dir(dir.0.join(".cargo")).expect("create Cargo config directory");
+            fs::write(
+                dir.0.join(".cargo/config.toml"),
+                "[build]\ntarget-dir = \"custom output\"\n",
+            )
+            .expect("write Cargo config");
+        }
+        for build in [true, false] {
+            let mut command = Command::new(ohmyrust_bin());
+            command
+                .args(["timings", "--json", "--cwd"])
+                .arg(&dir.0)
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .env_remove("CARGO_TARGET_DIR");
+            if env_target {
+                command.env("CARGO_TARGET_DIR", dir.0.join("custom output"));
+            }
+            if build {
+                command.arg("--run");
+            }
+            let out = command.output().expect("run timings");
+            assert!(out.status.success(), "{out:?}");
+            let text = String::from_utf8(out.stdout).expect("timings JSON");
+            assert!(
+                dir.0
+                    .join("custom output/cargo-timings/cargo-timing.html")
+                    .is_file()
+                    && text.contains("custom output")
+                    && text.contains("timings-custom-target")
+                    && !text.contains("\"report_path\":null"),
+                "timings did not find Cargo's report: {text}"
+            );
+        }
+    }
+}
